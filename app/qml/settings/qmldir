@@ -1,0 +1,7 @@
+module settings
+
+SettingsView 1.0 SettingsView.qml
+ThemeCard 1.0 ThemeCard.qml
+ShortcutRow 1.0 ShortcutRow.qml
+SliderRow 1.0 SliderRow.qml
+SettingsDialog 1.0 SettingsDialog.qml

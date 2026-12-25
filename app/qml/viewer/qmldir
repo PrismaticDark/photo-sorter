@@ -1,0 +1,10 @@
+module viewer
+
+ViewerView 1.0 ViewerView.qml
+ViewerRing 1.0 ViewerRing.qml
+ViewerFrame 1.0 ViewerFrame.qml
+ViewerTopBar 1.0 ViewerTopBar.qml
+ViewerBottomBar 1.0 ViewerBottomBar.qml
+ViewerToast 1.0 ViewerToast.qml
+PixelPane 1.0 PixelPane.qml
+Filmstrip 1.0 Filmstrip.qml

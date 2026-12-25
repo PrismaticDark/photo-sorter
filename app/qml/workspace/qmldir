@@ -1,0 +1,3 @@
+module workspace
+WorkspaceView 1.0 WorkspaceView.qml
+NavButton 1.0 NavButton.qml

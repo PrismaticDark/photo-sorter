@@ -1,0 +1,19 @@
+# 图片查看器（PySide6 + QML）第三方依赖清单
+# 版本为本机实际安装版本（用 importlib.metadata.version() 查询），请勿凭记忆修改。
+#
+# PySide6                 —— Qt6 / QML 界面框架（含 Widgets、Quick、Qml、QuickWidgets 等）
+# rawpy                   —— 相机 RAW（CR2/NEF/ARW/DNG 等）解码
+# pillow-heif             —— HEIC / HEIF 图片解码
+# send2trash              —— 删除文件到系统回收站（而非彻底删除）
+# opencv-python-headless  —— 视频帧解码 / 图像基础处理（无 GUI 依赖）
+# numpy                   —— 图像数组运算
+# Pillow                  —— 图像读写与缩放
+# psutil                  —— 性能监控（可选，缺失时应用自动降级）
+PySide6==6.12.0
+rawpy==0.28.0
+pillow-heif==1.9.0
+send2trash==2.2.0
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+Pillow==13.0.0
+psutil==7.2.2

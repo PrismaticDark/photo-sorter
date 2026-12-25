@@ -1,0 +1,6 @@
+module review
+
+ReviewRow 1.0 ReviewRow.qml
+ReviewSection 1.0 ReviewSection.qml
+ReviewDialog 1.0 ReviewDialog.qml
+ReviewPreview 1.0 ReviewPreview.qml

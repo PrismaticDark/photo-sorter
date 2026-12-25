@@ -1,0 +1,15 @@
+module glass
+
+singleton Tokens 1.0 Tokens.qml
+
+GlassSurface 1.0 GlassSurface.qml
+GlassButton 1.0 GlassButton.qml
+GlassSlider 1.0 GlassSlider.qml
+GlassChip 1.0 GlassChip.qml
+GlassTextField 1.0 GlassTextField.qml
+GlassSwitch 1.0 GlassSwitch.qml
+GlassCheck 1.0 GlassCheck.qml
+GlassScrollBar 1.0 GlassScrollBar.qml
+GlassDialog 1.0 GlassDialog.qml
+GlassProgress 1.0 GlassProgress.qml
+AppIcon 1.0 AppIcon.qml

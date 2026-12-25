@@ -1,0 +1,12 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 运行期产物 / 开发工具截图
+_shots/
+tools/_out/
+tools/_shots/
+*.part
+
+# 备份目录（修复前源码快照）
+_backup_原始/
