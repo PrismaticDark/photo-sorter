@@ -344,6 +344,8 @@ class SettingsBridge(QObject):
             self.classificationChanged.emit()
 
     qualityModeChanged = Signal()
+    #: 查看器翻页是否始终呈现原图（不渲染缩略图 / 低清预览）
+    viewerOriginalNavChanged = Signal(bool)
     favoriteRootChanged = Signal()
     conflictChanged = Signal()
     #: 外观模式变化（system / light / dark）
@@ -513,6 +515,11 @@ class SettingsBridge(QObject):
             return "auto"
         return str(self._config.quality_mode or "auto")
 
+    def _get_viewer_original_nav(self) -> bool:
+        if self._config is None:
+            return True
+        return bool(getattr(self._config, "viewer_original_nav", True))
+
     def _get_favorite_root(self) -> str:
         if self._config is None:
             return ""
@@ -574,6 +581,8 @@ class SettingsBridge(QObject):
     categoryList = Property("QVariantList", _get_category_list,
                             notify=categoriesChanged)
     qualityMode = Property(str, _get_quality_mode, notify=qualityModeChanged)
+    viewerOriginalNav = Property(bool, _get_viewer_original_nav,
+                                 notify=viewerOriginalNavChanged)
     favoriteRoot = Property(str, _get_favorite_root, notify=favoriteRootChanged)
     largeFileMb = Property(int, _get_large_file_mb, notify=largeFileMbChanged)
     thumbCacheMb = Property(int, _get_thumb_cache_mb, notify=thumbCacheMbChanged)
@@ -676,6 +685,21 @@ class SettingsBridge(QObject):
             self._set_message(f"画质模式已设为「{names.get(value, value)}」")
         except Exception as exc:  # pragma: no cover
             self._set_message(f"设置画质模式失败：{exc}")
+
+    @Slot(bool)
+    def setViewerOriginalNav(self, enabled: bool) -> None:  # noqa: N802
+        """查看器翻页是否始终呈现原图：开启后不渲染缩略图 / 低清预览。"""
+        try:
+            value = bool(enabled)
+            if self._config is not None:
+                self._config.viewer_original_nav = value
+            self._save()
+            self.viewerOriginalNavChanged.emit(value)
+            self.settingsChanged.emit()
+            self._set_message("翻页已设为始终呈现原图" if value
+                              else "翻页已允许低清预览占位")
+        except Exception as exc:  # pragma: no cover
+            self._set_message(f"设置始终呈现原图失败：{exc}")
 
     @Slot(str)
     def setFavoriteRoot(self, path: str) -> None:  # noqa: N802
@@ -982,6 +1006,7 @@ class SettingsBridge(QObject):
             self.themeChanged.emit(self._get_theme())
             self.shortcutsChanged.emit()
             self.qualityModeChanged.emit()
+            self.viewerOriginalNavChanged.emit(self._get_viewer_original_nav())
             self.favoriteRootChanged.emit()
             self.largeFileMbChanged.emit()
             self.thumbCacheMbChanged.emit()

@@ -41,16 +41,28 @@ except Exception:  # pragma: no cover - 兜底，便于单独测试
         return "image"
 
 
+#: 预计算小写后缀集合：避免每次解码都重新构造集合推导式（列表页/查看器高频调用）
+_HEIC_LOWER = frozenset(str(e).lower() for e in HEIC_EXTS)
+_RAW_LOWER = frozenset(str(e).lower() for e in RAW_EXTS)
+
+#: 大尺寸照片（>1 亿像素 RGB32 约 400MB）可能超过 Qt 默认 256MB 的读图分配上限；
+#: 调高上限，避免高像素照片在查看器里直接解码失败留白。
+try:
+    QImageReader.setAllocationLimit(1024)
+except Exception:  # pragma: no cover - 旧版本 Qt 无此接口时忽略
+    pass
+
+
 def _is_heic(path: str | Path) -> bool:
     try:
-        return Path(path).suffix.lower() in {e.lower() for e in HEIC_EXTS}
+        return Path(path).suffix.lower() in _HEIC_LOWER
     except Exception:
         return False
 
 
 def _is_raw(path: str | Path) -> bool:
     try:
-        return Path(path).suffix.lower() in {e.lower() for e in RAW_EXTS}
+        return Path(path).suffix.lower() in _RAW_LOWER
     except Exception:
         return False
 
@@ -395,14 +407,19 @@ def decode_image(
     path: str | Path,
     max_edge: int | None = None,
     apply_exif_rotation: bool = True,
+    kind_hint: str | None = None,
 ) -> QImage | None:
-    """把任意支持的图片解码成 QImage。max_edge 限制最长边（像素），None 表示不限制。"""
+    """把任意支持的图片解码成 QImage。max_edge 限制最长边（像素），None 表示不限制。
+
+    ``kind_hint`` 可传入调用方已知的媒体类型（image/raw/video），
+    省掉重复的后缀解析；不传时自行判定。
+    """
     try:
         p = Path(path)
         if not p.exists():
             return None
 
-        kind = kind_of(p)
+        kind = str(kind_hint or "") or kind_of(p)
         if kind == "video":
             return None
 
@@ -416,7 +433,7 @@ def decode_image(
                 # 显影失败（半截文件 / 缺解码器 / 内存不足）不能留白屏：
                 # 退回抽 RAW 内嵌 JPEG 预览，稍糊但总比打不开强。
                 img = _raw_embedded_fallback(p, max_edge, apply_exif_rotation)
-        elif _is_heic(p) or (kind == "image" and p.suffix.lower() in {e.lower() for e in HEIC_EXTS}):
+        elif _is_heic(p) or (kind == "image" and p.suffix.lower() in _HEIC_LOWER):
             if ensure_heif():
                 try:
                     img = _decode_with_pillow(p, apply_exif_rotation, max_edge)
@@ -497,26 +514,125 @@ _ANIM_CACHE: dict[tuple[str, int, int], bool] = {}
 _ANIM_CACHE_LIMIT = 256
 
 
+def _probe_animated_fast(path: str, suffix: str) -> bool | None:
+    """纯 Python 二进制头探测是否多帧动图；无法判断时返回 None 交回 Pillow。
+
+    比 Pillow ``Image.open(...).n_frames`` 快一个数量级（后者在 GIF / WebP
+    上会逐帧扫描整个文件），而且完全在调用线程内只读文件头，不创建图像对象。
+    """
+    try:
+        if suffix in (".png", ".apng"):
+            with open(path, "rb") as f:
+                if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                    return None
+                # acTL 必须出现在第一个 IDAT 之前；找到 acTL 即 APNG
+                for _ in range(64):
+                    head = f.read(8)
+                    if len(head) < 8:
+                        return False
+                    length = int.from_bytes(head[:4], "big")
+                    ctype = head[4:8]
+                    if ctype == b"acTL":
+                        data = f.read(min(length, 8))
+                        if len(data) >= 4:
+                            return int.from_bytes(data[:4], "big") > 1
+                        return False
+                    if ctype in (b"IDAT", b"IEND"):
+                        return False
+                    f.seek(length + 4, 1)  # 跳过数据 + CRC
+            return False
+        if suffix == ".webp":
+            with open(path, "rb") as f:
+                head = f.read(12)
+                if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+                    return None
+                for _ in range(128):
+                    hdr = f.read(8)
+                    if len(hdr) < 8:
+                        return False
+                    ctype = hdr[:4]
+                    length = int.from_bytes(hdr[4:8], "little")
+                    if ctype in (b"ANIM", b"ANMF"):
+                        return True
+                    f.seek(length + (length & 1), 1)
+            return False
+        if suffix == ".gif":
+            with open(path, "rb") as f:
+                head = f.read(13)
+                if len(head) < 13 or head[:6] not in (b"GIF87a", b"GIF89a"):
+                    return None
+                packed = head[10]
+                if packed & 0x80:
+                    f.seek(3 * (1 << ((packed & 0x07) + 1)), 1)
+                frames = 0
+                while True:
+                    byte = f.read(1)
+                    if not byte:
+                        return frames > 1
+                    code = byte[0]
+                    if code == 0x3B:  # trailer
+                        return frames > 1
+                    if code == 0x21:  # extension
+                        if len(f.read(1)) < 1:
+                            return frames > 1
+                        while True:
+                            sub = f.read(1)
+                            if not sub:
+                                return frames > 1
+                            size = sub[0]
+                            if size == 0:
+                                break
+                            f.seek(size, 1)
+                    elif code == 0x2C:  # image descriptor
+                        frames += 1
+                        if frames > 1:
+                            return True
+                        desc = f.read(9)
+                        if len(desc) < 9:
+                            return False
+                        lflags = desc[8]
+                        if lflags & 0x80:
+                            f.seek(3 * (1 << ((lflags & 0x07) + 1)), 1)
+                        if len(f.read(1)) < 1:  # LZW minimum code size
+                            return frames > 1
+                        while True:
+                            sub = f.read(1)
+                            if not sub:
+                                return frames > 1
+                            size = sub[0]
+                            if size == 0:
+                                break
+                            f.seek(size, 1)
+                    else:
+                        return None  # 结构异常：交回 Pillow 兜底
+            return False
+    except Exception:
+        return None
+    return None
+
+
 def is_animated_image(path: str | Path) -> bool:
     """判断是不是多帧动图（GIF / 动态 WebP / APNG）。读不到就按静态图处理。"""
     try:
         p = Path(path)
-        if p.suffix.lower() not in ANIMATED_EXTS:
+        suffix = p.suffix.lower()
+        if suffix not in ANIMATED_EXTS:
             return False
         stat = os.stat(str(p))
         key = (os.path.normcase(str(p)), int(stat.st_mtime_ns), int(stat.st_size))
         cached = _ANIM_CACHE.get(key)
         if cached is not None:
             return cached
-        animated = False
-        try:
-            from PIL import Image
+        animated = _probe_animated_fast(str(p), suffix)
+        if animated is None:
+            try:
+                from PIL import Image
 
-            ensure_heif()
-            with Image.open(str(p)) as im:
-                animated = int(getattr(im, "n_frames", 1) or 1) > 1
-        except Exception:
-            animated = False
+                ensure_heif()
+                with Image.open(str(p)) as im:
+                    animated = int(getattr(im, "n_frames", 1) or 1) > 1
+            except Exception:
+                animated = False
         if len(_ANIM_CACHE) >= _ANIM_CACHE_LIMIT:
             _ANIM_CACHE.clear()
         _ANIM_CACHE[key] = animated

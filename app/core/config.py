@@ -222,6 +222,8 @@ def _defaults() -> dict[str, object]:
         "favorite_root": _default_favorite_root(),
         "large_file_mb": 1280,
         "quality_mode": "auto",
+        # 查看器翻页始终按原图解码显示（不渲染缩略图 / 低清预览），默认开启
+        "viewer_original_nav": True,
         "thumb_cache_mb": 2048,
         "window_geometry": "",
         "last_root": "",
@@ -252,6 +254,7 @@ class Config:
         self.favorite_root: str = _default_favorite_root()
         self.large_file_mb: int = 1280
         self.quality_mode: str = "auto"
+        self.viewer_original_nav: bool = True
         self.thumb_cache_mb: int = 2048
         self.window_geometry: str = ""
         self.last_root: str = ""
@@ -468,6 +471,10 @@ class Config:
         self.quality_mode = self._as_str(data.get("quality_mode"), "auto")
         if self.quality_mode not in QUALITY_MODES:
             self.quality_mode = "auto"
+        raw_original = data.get("viewer_original_nav", True)
+        self.viewer_original_nav = (
+            raw_original if isinstance(raw_original, bool) else True
+        )
         self.thumb_cache_mb = self._clamp_int(
             data.get("thumb_cache_mb"), 2048, THUMB_CACHE_MB_MIN, THUMB_CACHE_MB_MAX
         )
@@ -508,6 +515,7 @@ class Config:
             "favorite_root": self.favorite_root,
             "large_file_mb": self.large_file_mb,
             "quality_mode": self.quality_mode,
+            "viewer_original_nav": self.viewer_original_nav,
             "thumb_cache_mb": self.thumb_cache_mb,
             "window_geometry": self.window_geometry,
             "last_root": self.last_root,
@@ -552,6 +560,7 @@ class Config:
         self.favorite_root = defaults["favorite_root"]  # type: ignore[assignment]
         self.large_file_mb = 1280
         self.quality_mode = "auto"
+        self.viewer_original_nav = True
         self.thumb_cache_mb = 2048
         # 窗口几何 / 最近目录属于运行期历史，不应被「恢复默认设置」抹掉。
         # 它们会在窗口关闭时自动保存，用户也可以在设置里单独清除收藏目录。

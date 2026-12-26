@@ -60,14 +60,15 @@ from app.core.marks import encode_fav, is_fav, parse_fav
 #: 查看器大图内存缓存预算（字节）：按「总字节数」而不是「固定张数」淘汰。
 #: 4K 大图一张就 ~33MB，固定 9 张在 45MP+ 连翻时能吃掉 300MB+；反过来
 #: 低分辨率图一张才几 MB，固定 9 张又浪费了可用的缓存空间。
-#: 默认 384MB，可用环境变量 PHOTO_VIEWER_VIEWER_CACHE_MB 覆盖。
-CACHE_BYTE_BUDGET = max(64, int(os.environ.get("PHOTO_VIEWER_VIEWER_CACHE_MB", "384") or 384)) * 1024 * 1024
+#: 默认 768MB，可用环境变量 PHOTO_VIEWER_VIEWER_CACHE_MB 覆盖。
+#: 缓存越大，前后翻页越容易直接命中内存，硬切零等待。
+CACHE_BYTE_BUDGET = max(64, int(os.environ.get("PHOTO_VIEWER_VIEWER_CACHE_MB", "768") or 768)) * 1024 * 1024
 #: 硬上限（张）：极端情况下（全是极小预览图）也不让字典无限膨胀
-CACHE_ITEM_HARD_LIMIT = 64
+CACHE_ITEM_HARD_LIMIT = 128
 #: 兼容旧引用（旧版「固定 9 张」的常量；现在实际淘汰按字节预算 + 硬上限）
 CACHE_LIMIT = 9
-#: 预取：后面几张（圆环可见 ±1，预取 ±2 足够）
-PREFETCH_AHEAD = 2
+#: 预取：后面几张（当前方向的主翻页方向，多预取几张保证硬切直接命中）
+PREFETCH_AHEAD = 4
 #: 预取：前面几张
 PREFETCH_BEHIND = 2
 #: 两次翻页间隔小于该值视为「高速连翻」（秒）
@@ -77,11 +78,13 @@ PREVIEW_EDGE_FACTOR = 0.55
 #: 预览解码的最小边长
 MIN_PREVIEW_EDGE = 320
 #: 高速连翻时单帧预览的最大边长（固定小图，避免每步都解码 1080p）
-RAPID_PREVIEW_EDGE = 384
+RAPID_PREVIEW_EDGE = 720
 #: 圆环邻图按需解码的最大距离（当前索引 ±N）
 RING_NEIGHBOR_RADIUS = 3
 #: 目标解码边长需要比已用边长大出这个比例，才重新解码当前图
 EDGE_REDECODE_RATIO = 1.08
+#: 「始终呈现原图」模式下，缓存边长至少达到目标边长的这个比例才允许呈现
+ORIGINAL_EDGE_MIN_RATIO = 0.98
 #: qualityScale 允许范围
 MIN_QUALITY_SCALE = 0.6
 MAX_QUALITY_SCALE = 1.0
@@ -89,12 +92,12 @@ MAX_QUALITY_SCALE = 1.0
 PROVIDER_ID = "viewer"
 #: 当前图解码线程数：与预取线程池分离，快速翻页时当前图不用排在预取后面
 CURRENT_DECODE_THREADS = 2
-#: 预取线程数：只占 1 条，避免预取抢走当前图解码与界面渲染的 CPU
-PREFETCH_THREADS = 1
-#: 翻页后保持安静的时长（秒）：这段期间不启动预取，等用户停下来再补
-PREFETCH_QUIET_SECONDS = 0.28
-#: 连续输入采用稳定节拍（60 Hz 下约三帧一张）。只有持续解码落后才逐级降速。
-NAV_MIN_INTERVAL = 0.050
+#: 预取泳道并发：2 路（引擎始终为当前图 P0 预留空闲工人，不会挡住当前图）
+PREFETCH_THREADS = 2
+#: 翻页后保持安静的时长（秒）：缩短到几乎立即开始预取，停手即补全前后邻图
+PREFETCH_QUIET_SECONDS = 0.05
+#: 连续输入采用稳定节拍：最小间隔压到一帧，连翻吃满输入节奏（约 60 张/秒上限）。
+NAV_MIN_INTERVAL = 0.016
 NAV_INTERVAL_CEIL = 0.120
 
 
@@ -206,7 +209,7 @@ def _decode_job(signals: _DecodeSignals, media_id: int, path: str,
                 kind: str, max_edge: int, version: int, scale: float,
                 generation: int = 0, bridge: "ViewerBridge | None" = None,
                 force: bool = False, prefetch: bool = False,
-                fast_preview: bool = False) -> None:
+                fast_preview: bool = False, original_nav: bool = False) -> None:
     """引擎任务：解码一张图 / 一帧视频封面（在统一引擎工人线程里执行）。
 
     结果通过 ``_DecodeSignals``（Qt 队列连接）回到主线程。任务被引擎
@@ -223,7 +226,9 @@ def _decode_job(signals: _DecodeSignals, media_id: int, path: str,
             return
         # 先拿低清打底（绝不在 UI 线程同步读盘）；缩略图经 thumbReady 回主线程后
         # QML 马上有画面，高清随后覆盖。
-        if not force and bridge is not None:
+        # 「始终呈现原图」模式：跳过缩略图快通道 / 低清打底，
+        # 直接按目标边长从原图解码，画面始终是原图清晰度。
+        if not force and bridge is not None and not original_nav:
             try:
                 # 1) 纯内存直供：工作区网格缩略图（未圆角）已在内存 LRU 里时，
                 #    零磁盘 IO、零 SQLite、零再解码，毫秒级直接出预览帧。
@@ -257,7 +262,8 @@ def _decode_job(signals: _DecodeSignals, media_id: int, path: str,
                 pass
         # RAW 大图快预览：先抽内嵌 JPEG（毫秒级）当低清打底，再走显影，
         # 避免「打开 RAW 先黑一秒」。仅当目标边长 > 720 且还没有缩略图打底时。
-        if kind == "raw" and not fast_preview and int(max_edge) > 720:
+        # 原图模式下不做低清打底，直接显影到目标边长。
+        if kind == "raw" and not fast_preview and not original_nav and int(max_edge) > 720:
             try:
                 from app.core.decoder import decode_raw_embedded
                 preview = decode_raw_embedded(path, max_edge=int(max_edge))
@@ -270,7 +276,7 @@ def _decode_job(signals: _DecodeSignals, media_id: int, path: str,
             if kind == "video":
                 image = decode_video_frame(path, max_edge=max_edge)
             else:
-                image = decode_image(path, max_edge=max_edge)
+                image = decode_image(path, max_edge=max_edge, kind_hint=kind)
         except Exception:
             image = None
         if image is None or image.isNull():
@@ -434,12 +440,13 @@ class ViewerBridge(QObject):
 
         # 解码任务统一提交到进程共享的优先级引擎：
         #   当前图 / 连翻预览 → P0 CURRENT（引擎永远预留空闲工人，不会排在缩略图后面）
-        #   邻图 / 前后预取   → P2 PREFETCH（该泳道全局限 1 路，不抢当前图）
+        #   邻图 / 前后预取   → P2 PREFETCH（该泳道全局限 2 路，不抢当前图）
         self._engine = get_engine()
         self._channel = "viewer-%x" % id(self)
-        # 预取泳道全局限 1 路（与缩略图预热共用 P2）：预取永远不抢当前图
+        # 预取泳道全局限 2 路（与缩略图预热共用 P2）：加速前后邻图预取，
+        # 当前图走 P0 且引擎预留空闲工人，不会被预取挡住。
         try:
-            self._engine.set_lane_limit(Priority.PREFETCH, 1)
+            self._engine.set_lane_limit(Priority.PREFETCH, PREFETCH_THREADS)
         except Exception:
             pass
         #: 正在引擎里跑的「当前图」mediaId（用于翻页限速判断线程是否占满）
@@ -629,7 +636,21 @@ class ViewerBridge(QObject):
         except Exception:
             return 0
 
+    def _original_nav(self) -> bool:
+        """查看器翻页是否始终呈现原图（默认开启，可在设置里关闭）。
+
+        开启时：不使用内存 / 磁盘缩略图打底，不生成高速低清预览，
+        也不接受自适应压力降分辨率 —— 每张图始终按显示尺寸从原图解码。
+        """
+        try:
+            return bool(getattr(self._config, "viewer_original_nav", True))
+        except Exception:
+            return True
+
     def _get_quality_scale(self) -> float:
+        # 始终呈现原图：固定 1.0，避免快速连翻推高系统压力后自动降清晰度。
+        if self._original_nav():
+            return 1.0
         if self._perf is None:
             return 1.0
         try:
@@ -1065,6 +1086,18 @@ class ViewerBridge(QObject):
         """配置里的快捷键变了：刷新提示文案与分类列表。"""
         self.shortcutHintsChanged.emit()
         self.categoriesChanged.emit()
+
+    @Slot()
+    def refreshOriginalPreference(self) -> None:  # noqa: N802
+        """设置「始终呈现原图」切换后立刻生效：清掉低清缓存并补解原图。"""
+        value = self._get_quality_scale()
+        if abs(value - self._quality) > 0.0001:
+            self._quality = value
+            self.qualityChanged.emit(value)
+        if self._original_nav() and self._index >= 0:
+            self._purge_low_quality()
+            self._upgrade_current_if_needed()
+            self._schedule_prefetch(self._index)
 
     @Slot()
     def clearSession(self) -> None:
@@ -1513,8 +1546,9 @@ class ViewerBridge(QObject):
     def _version_of(self, media_id: int) -> int:
         return int(self._versions.get(int(media_id), 0))
 
-    def _original_edge(self, index: int) -> int:
-        item = self._item(index)
+    def _original_edge(self, index: int, item: dict | None = None) -> int:
+        if item is None:
+            item = self._item(index)
         try:
             w = int(item.get("width", 0))
             h = int(item.get("height", 0))
@@ -1524,14 +1558,47 @@ class ViewerBridge(QObject):
             return 0
         return max(w, h)
 
-    def _target_edge(self, index: int) -> int:
-        """当前视口下应有的解码边长（已夹在原始尺寸以内）。"""
-        view_px = max(self._view_w, self._view_h)
-        if view_px <= 0:
+    def _target_edge(self, index: int, item: dict | None = None) -> int:
+        """当前视口下应有的解码边长（已夹在原始尺寸以内）。
+
+        按「单张详情」真实显示尺寸反推目标边长：用图片自身宽高比在视口里
+        fit（与 ViewerRing.fitDetailW/H 一致：宽 94%、高 90%），而不是一律
+        按视口长边解码。宽屏下 4:3 / 竖幅照片能少解几十个百分点像素，
+        DCT 降采样后解码、上传纹理、内存缓存全部跟着变快。
+        """
+        if item is None:
+            item = self._item(index)
+        try:
+            w = int(item.get("width", 0) or 0)
+            h = int(item.get("height", 0) or 0)
+        except Exception:
+            w = h = 0
+        sw = max(0, int(self._view_w))
+        sh = max(0, int(self._view_h))
+        if sw > 0 and sh > 0:
+            if w > 0 and h > 0:
+                aspect = w / h
+                dw = sw * 0.94
+                dh = dw / aspect
+                limit_h = sh * 0.90
+                if dh > limit_h:
+                    dh = limit_h
+                    dw = dh * aspect
+                display_px = max(dw, dh)
+            else:
+                # 元数据未到时保守按视口算；稍后元数据到达只会让目标变小，
+                # 已解码的图清晰度仍然够，不需要回退重解。
+                display_px = max(sw * 0.94, sh * 0.90)
+            view_px = max(64, int(round(display_px)))
+        else:
             view_px = 1280
         scale = self._get_quality_scale()
         edge = 0
-        if self._perf is not None:
+        if self._original_nav():
+            # 始终呈现原图：直接按「显示尺寸 × 设备像素比」全量解码，
+            # 不受自适应画质压力降档影响。
+            edge = int(round(view_px * self._dpr))
+        elif self._perf is not None:
             try:
                 edge = int(self._perf.decode_edge(view_px, self._dpr))
             except Exception:
@@ -1539,7 +1606,7 @@ class ViewerBridge(QObject):
         if edge <= 0:
             edge = int(view_px * self._dpr * scale)
         edge = max(64, edge)
-        original = self._original_edge(index)
+        original = max(w, h)
         if original > 0:
             edge = min(edge, original)
         return edge
@@ -1586,6 +1653,56 @@ class ViewerBridge(QObject):
             pass
         return None
 
+    @staticmethod
+    def _entry_edge(entry: Any) -> int:
+        """缓存条目的实际最长边像素。"""
+        if not isinstance(entry, dict):
+            return 0
+        image = entry.get("image")
+        if isinstance(image, QImage) and not image.isNull():
+            return int(max(image.width(), image.height()))
+        return 0
+
+    def _entry_original_ready(self, entry: Any, edge: int) -> bool:
+        """原图模式下，缓存条目是否足够清晰、可以直接呈现。"""
+        if not isinstance(entry, dict) or bool(entry.get("thumb")):
+            return False
+        cached_edge = self._entry_edge(entry)
+        if cached_edge <= 0:
+            return False
+        return edge <= 0 or cached_edge >= int(edge * ORIGINAL_EDGE_MIN_RATIO)
+
+    def _purge_low_quality(self) -> None:
+        """原图模式开启 / 生效时清掉所有低清缓存（缩略图 / 低清预览 / 旧降档图）。
+
+        清掉后同步推进版本并广播 imageChanged：QML 里旧 URL 及其已缓存的
+        低清纹理立即失效，不会在翻页瞬间再闪一下糊图；当前图与邻图随后
+        按目标边长重解原图。
+        """
+        with self._cache_lock:
+            items = list(self._cache.items())
+        dropped: list[tuple[int, int]] = []
+        for media_id, entry in items:
+            edge = self._entry_edge(entry)
+            drop = bool(entry.get("thumb")) or edge <= 0
+            if not drop:
+                index = self._index_of_media_id(media_id)
+                if index >= 0:
+                    target = self._target_edge(index)
+                    if target > 0 and edge < int(target * ORIGINAL_EDGE_MIN_RATIO):
+                        drop = True
+            if not drop:
+                continue
+            with self._cache_lock:
+                if self._cache.get(media_id) is not entry:
+                    continue
+                self._cache.pop(media_id, None)
+                new_version = int(self._versions.get(media_id, 0)) + 1
+                self._versions[media_id] = new_version
+            dropped.append((media_id, new_version))
+        for media_id, new_version in dropped:
+            self.imageChanged.emit(media_id, new_version)
+
     def _store_thumb_now(self, media_id: int, image: QImage,
                          scale: float | None = None) -> int:
         """把内存缩略图直接写入查看器缓存（thumb=True），推进版本并返回版本号。"""
@@ -1619,9 +1736,15 @@ class ViewerBridge(QObject):
         if not force:
             with self._cache_lock:
                 entry = self._cache.get(mid)
-                # 缓存里只是连翻时的低清缩略图（thumb=True）时仍允许解码升级；
-                # 只有真正的高清真图才算「不必再解」。
-                if entry is not None and not bool(entry.get("thumb")):
+            # 缓存里只是连翻时的低清缩略图（thumb=True）时仍允许解码升级；
+            # 只有真正的高清真图才算「不必再解」。
+            if entry is not None:
+                if self._original_nav():
+                    hint = self._index_of_media_id(mid)
+                    want = self._target_edge(hint) if hint >= 0 else 0
+                    if self._entry_original_ready(entry, want):
+                        return False
+                elif not bool(entry.get("thumb")):
                     return False
         index = self._index_of_media_id(mid)
         if index < 0:
@@ -1645,6 +1768,10 @@ class ViewerBridge(QObject):
                 return None
             self._cache.move_to_end(key)
             image = entry.get("image")
+            thumb = bool(entry.get("thumb"))
+        # 原图模式：缩略图 / 连翻预览绝不交给 QML 绘制（即使旧 URL 仍被引用）。
+        if thumb and self._original_nav():
+            return None
         if isinstance(image, QImage) and not image.isNull():
             return image
         return None
@@ -1661,11 +1788,17 @@ class ViewerBridge(QObject):
         media_id = int(media_id)
         if media_id <= 0:
             return
-        with self._cache_lock:
-            cached = media_id in self._cache
-        if cached or media_id in self._inflight:
-            return
         index = self._index_of_media_id(media_id)
+        with self._cache_lock:
+            cached_entry = self._cache.get(media_id)
+        if cached_entry is not None:
+            if not self._original_nav():
+                return
+            want = self._target_edge(index) if index >= 0 else 0
+            if self._entry_original_ready(cached_entry, want):
+                return
+        if media_id in self._inflight:
+            return
         if index < 0:
             return
         if index == self._index:
@@ -1711,7 +1844,7 @@ class ViewerBridge(QObject):
         kind = str(item.get("kind", "image"))
         if media_id <= 0 or not path:
             return
-        edge = self._target_edge(index)
+        edge = self._target_edge(index, item)
         # _desired_edge 是请求时记下的边长；元数据可能那时还没到（未夹取），
         # 这里再按「当前视口 + 原始尺寸」夹一次，保证绝不放大解码。
         wanted = self._desired_edge.get(media_id)
@@ -1724,38 +1857,59 @@ class ViewerBridge(QObject):
                 self._retry_edge[media_id] = edge
             return
 
+        original_nav = self._original_nav()
         with self._cache_lock:
             entry = self._cache.get(media_id)
         if not prefetch and not force and entry is not None:
-            cached_edge = 0
-            cached_image = entry.get("image")
-            if isinstance(cached_image, QImage) and not cached_image.isNull():
-                cached_edge = int(max(cached_image.width(), cached_image.height()))
-            original = self._original_edge(index)
-            # 缓存里只有远小于当前视口的旧图（窗口放大 / 画质调高，或只是
-            # 缩略图）：先继续显示它，同时后台补解高清，不要停在这张低清图上。
-            upgrade = (cached_edge > 0 and edge > cached_edge * EDGE_REDECODE_RATIO
-                       and (original > 0 or bool(entry.get("thumb"))))
-            self.imageChanged.emit(media_id, int(entry.get("version", 0)))
-            if not upgrade:
+            cached_edge = self._entry_edge(entry)
+            if original_nav:
+                # 「始终呈现原图」：只接受足够清晰的原图缓存。
+                # 任何缩略图 / 连翻预览 / 旧自适应降档图都绝不呈现：立即
+                # 作废旧 URL 并直接按目标边长重解，不等待静默定时器。
+                if self._entry_original_ready(entry, edge):
+                    self.imageChanged.emit(media_id, int(entry.get("version", 0)))
+                    if media_id == self._get_current_media_id():
+                        self._set_loading(False)
+                    self._schedule_prefetch(index)
+                    return
+                with self._cache_lock:
+                    if self._cache.get(media_id) is entry:
+                        self._cache.pop(media_id, None)
+                        new_version = int(self._versions.get(media_id, 0)) + 1
+                        self._versions[media_id] = new_version
+                    else:
+                        new_version = 0
+                if new_version:
+                    self.imageChanged.emit(media_id, new_version)
+                entry = None
+            else:
+                original = self._original_edge(index, item)
+                # 缓存里只有远小于当前视口的旧图（窗口放大 / 画质调高，或只是
+                # 缩略图）：先继续显示它，同时后台补解高清，不要停在这张低清图上。
+                upgrade = (cached_edge > 0
+                           and edge > cached_edge * EDGE_REDECODE_RATIO
+                           and (original > 0 or bool(entry.get("thumb"))))
+                self.imageChanged.emit(media_id, int(entry.get("version", 0)))
+                if not upgrade:
+                    if media_id == self._get_current_media_id():
+                        self._set_loading(False)
+                    self._schedule_prefetch(index)
+                    return
+                # 慢速切换也先保留已有缩略图 / 低清图，等动画停稳（静默定时器
+                # 后）再后台补高清：避免在圆环移动过程中重载纹理掉帧。
                 if media_id == self._get_current_media_id():
                     self._set_loading(False)
-                self._schedule_prefetch(index)
+                if not self._prefetch_timer.isActive():
+                    self._prefetch_timer.start()
                 return
-            # 慢速切换也先保留已有缩略图 / 低清图，等动画停稳（静默定时器
-            # 0.3s 后）再后台补高清：避免在圆环移动过程中重载纹理掉帧。
-            if media_id == self._get_current_media_id():
-                self._set_loading(False)
-            if not self._prefetch_timer.isActive():
-                self._prefetch_timer.start()
-            return
 
         # 「高速预览快通道」：高速连翻（或连翻期间的预取）只用小边长预览：
         #   * 磁盘缩略图缓存命中 → 直接返回缩略图（见 _DecodeTask）；
-        #   * 没命中 → 也只解一张 ≤384px 的小图，停手后再补全尺寸。
+        #   * 没命中 → 也只解一张 ≤RAPID_PREVIEW_EDGE 的小图，停手后再补全尺寸。
         # 关键是别让连翻每一步都往线程池塞一张要解几十毫秒的中等图，
         # 否则请求越排越多，界面就会整屏空白。
-        rapid_preview = (not force) and self._is_rapid_nav()
+        # 「始终呈现原图」（默认）下禁用该快通道：连翻也直接解码原图。
+        rapid_preview = (not force) and (not original_nav) and self._is_rapid_nav()
         # 内存直供快通道：高速连翻时若工作区网格缩略图已在内存 LRU 里，
         # 直接落地成 thumb=True 的预览帧，不提交解码任务（零磁盘 IO / 零解码）。
         if rapid_preview:
@@ -1826,7 +1980,7 @@ class ViewerBridge(QObject):
             _decode_job,
             self._signals, media_id, path, kind, edge_decode,
             version, scale, self._generation, self, force, prefetch,
-            rapid_preview,
+            rapid_preview, original_nav,
             lane=int(lane),
             order=0.0 if not prefetch else abs(1),
             key=("viewer", id(self), int(media_id)),
@@ -1868,6 +2022,9 @@ class ViewerBridge(QObject):
         if int(generation) != int(self._generation):
             return
         if not isinstance(image, QImage) or image.isNull():
+            return
+        # 原图模式下缩略图回传一律忽略（切换设置前遗留的后台任务可能还会到达）。
+        if self._original_nav():
             return
         index = self._index_of_media_id(media_id)
         if index < 0 or self._index < 0 or abs(self._distance(index, self._index)) > RING_NEIGHBOR_RADIUS:
@@ -1911,6 +2068,45 @@ class ViewerBridge(QObject):
         if not isinstance(image, QImage) or image.isNull():
             self._on_decode_failed(media_id, "", int(generation))
             return
+        original_nav = self._original_nav()
+        index = self._index_of_media_id(media_id)
+        if original_nav and index >= 0:
+            actual = int(max(image.width(), image.height()))
+            desired = self._target_edge(index)
+            low = bool(is_preview) or (
+                desired > 0 and actual < int(desired * ORIGINAL_EDGE_MIN_RATIO))
+            retry_count = int(self._redecode_count.get(media_id, 0))
+            if low and (retry_count < 2 or is_preview):
+                # 原图模式绝不接受低清结果（切换设置前遗留的预览任务 /
+                # 旧自适应降档任务 / 缩略图打底）：不写入缓存，作废旧 URL，
+                # 立刻按目标边长重解原图。
+                with self._cache_lock:
+                    existing = self._cache.get(media_id)
+                    existing_ok = (existing is not None
+                                   and self._entry_original_ready(existing, desired))
+                    if existing_ok:
+                        new_version = 0
+                    else:
+                        self._cache.pop(media_id, None)
+                        new_version = int(self._versions.get(media_id, 0)) + 1
+                        self._versions[media_id] = new_version
+                if new_version:
+                    self.imageChanged.emit(media_id, new_version)
+                if media_id == self._get_current_media_id():
+                    self._set_loading(True)
+                self._redecode_count[media_id] = retry_count + 1
+                self._decode_index(index, prefetch=False, force=True)
+                return
+            if low:
+                # 重解多次仍达不到目标：若缓存里已有清晰原图，保留它不覆盖。
+                with self._cache_lock:
+                    existing = self._cache.get(media_id)
+                    existing_ok = (existing is not None
+                                   and self._entry_original_ready(existing, desired))
+                if existing_ok:
+                    if media_id == self._get_current_media_id():
+                        self._set_loading(False)
+                    return
         with self._cache_lock:
             # 缩略图阶段可能已经推进过版本号（thumbReady），这里在当前版本
             # 基础上再 +1，保证 QML 的 Image URL 一定变化并重载成高清。
@@ -1941,7 +2137,7 @@ class ViewerBridge(QObject):
             # 翻页时反而更卡。用户真正翻到某张时，openIndex 会重新调度。
             if media_id == self._get_current_media_id():
                 self._schedule_prefetch(index)
-            if is_preview:
+            if is_preview and not original_nav:
                 # 高速连翻时的低清预览：不立刻重解，停手后由定时器补全尺寸
                 if not self._prefetch_timer.isActive():
                     self._prefetch_timer.start()
@@ -2084,7 +2280,11 @@ class ViewerBridge(QObject):
                 entry = self._cache.get(media_id)
             # 只有已经缓存「高清」才跳过；若缓存里只是连翻时的低清缩略图，
             # 停手后仍要排进预取池升级，否则旁边的图会一直糊着。
-            in_cache = entry is not None and not bool(entry.get("thumb"))
+            if self._original_nav():
+                in_cache = (entry is not None and self._entry_original_ready(
+                    entry, self._target_edge(target)))
+            else:
+                in_cache = entry is not None and not bool(entry.get("thumb"))
             if in_cache or media_id in self._inflight:
                 continue
             self._decode_index(target, prefetch=True)
@@ -2127,11 +2327,18 @@ class ViewerBridge(QObject):
             cached_edge = int(max(image.width(), image.height()))
         target = self._target_edge(index)
         original = self._original_edge(index)
-        need = bool(entry.get("thumb")) or media_id in self._preview_ids
+        original_nav = self._original_nav()
+        # 原图模式：只要缓存是缩略图 / 旧降档图（边长低于目标）就补解原图。
+        force_original = original_nav and (
+            bool(entry.get("thumb"))
+            or (cached_edge > 0
+                and cached_edge < int(target * ORIGINAL_EDGE_MIN_RATIO)))
+        need = (force_original or bool(entry.get("thumb"))
+                or media_id in self._preview_ids)
         if (not need and cached_edge > 0 and original > 0
                 and target > cached_edge * EDGE_REDECODE_RATIO
                 and target <= original):
             need = True
-        if need and target > cached_edge:
+        if need and (target > cached_edge or force_original):
             self._redecode_count[media_id] = 0
             self._decode_index(index, prefetch=False, force=True)

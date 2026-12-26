@@ -10,8 +10,10 @@ import glass
  *   * detail ：当前图放大到接近满屏，可滚轮缩放 / 拖拽平移 / 双击 1x-2x；
  *   * 空格在两种模式间切换；切换有过渡动画：中心图缩放，同时两侧图片滑入 / 滑出
  *     （detail → ring 时中心先缩小，两侧图片再延迟滑进来）。
- *   * 翻页从当前画面连续过渡，详情态采用短距离交叠。
- *   * 标记时，收藏向上滑出、删除向下滑出、待定后撤。撤销沿同一路径返回。
+ *   * 圆环模式翻页从当前画面连续滚动过渡（单步缓动 / 连翻巡航）；
+ *     单张详情模式翻页一律硬切，没有任何过渡动画，零等待直接换图。
+ *   * 标记过渡只在圆环模式播放（收藏向上滑出、删除向下滑出、待定后撤）；
+ *     单张详情模式标记前进同样硬切。
  *
  * 性能
  *   * 固定 5 个卡片槽位（±2 足以覆盖可见范围 |d|<1.6），只做 x / scale / opacity；
@@ -127,7 +129,8 @@ Item {
     function startMarkSlide(index, state, reverse) {
         if (!state || instantBrowse || comparing || isVideo || !active)
             return;
-        if (state !== "pending" && mode !== "ring")
+        // 单张详情模式：翻页与标记前进都直接硬切，不播任何过渡动画。
+        if (mode !== "ring")
             return;
         var next = bridge.neighbor(index, 1, 1);
         if (next < 0)
@@ -257,7 +260,6 @@ Item {
         var carry = (1 - smooth(markProg / 0.55))
                   * (restoring ? smooth(markProg / reverseFrom) : 1);
         var drift = ring.startOffset * carry;
-        var detailSlide = navAnim.running && ring.mode === "detail";
         var sideOpacity = ring.sideShow * ring.sideFade;
         var sideScale = 1.0 - 0.25 * mix;
         var cur = ring.currentIndex;
@@ -342,12 +344,6 @@ Item {
                 dx *= 1 - 0.78 * mix;
                 op *= 1 - mix * smooth(clampD);
                 z = 11;
-            } else if (detailSlide && ad <= 1 && mix > 0.99) {
-                dx = W * 0.065 * d;
-                scx = dw / cw * (1 - 0.035 * ad);
-                scy = dh / ch * (1 - 0.035 * ad);
-                op = 1 - smooth(ad);
-                z = isCenter ? 11 : 10;
             } else {
                 scx = isCenter ? fullX : xs * sideScale;
                 scy = isCenter ? fullY : ys * sideScale;
@@ -655,8 +651,11 @@ Item {
         }
         var jump = Math.abs(target - ring.centerPos);
         // 相邻单步保留完整行程。连翻时沿用上一帧位置，限制最远追赶距离。
+        // 单张详情（detail）模式硬切：直接落到目标位置，不启动任何过渡动画；
+        // 圆环（ring）模式保留连续滚动动画。
         var instant = !_initialized || prev < 0 || !active || comparing || instantBrowse
                       || video || actualPixels || zoomScale !== 1
+                      || mode === "detail"
                       || Math.abs(target - _lastTargetPos) > 1 || jump < 0.001;
         targetPos = target;
         if (instant) {
@@ -668,7 +667,7 @@ Item {
             navAnim.stop()
             singleStep.from = centerPos
             singleStep.to = target
-            singleStep.duration = mode === "detail" ? 195 : 260
+            singleStep.duration = 260
             singleStep.start()
         }
         ring._lastTarget = idx;
@@ -770,7 +769,9 @@ Item {
 
     Timer {
         id: urlThrottleTimer
-        interval: 16
+        // 同一轮事件循环里的多条解码完成通知合并成一次刷新；
+        // 压到 4ms 让硬切目标图一解码完就立刻换 URL，不再白等一整帧。
+        interval: 4
         repeat: false
         onTriggered: ring.refreshUrls()
     }
@@ -804,7 +805,8 @@ Item {
         }
         function follow(elapsed, sign) {
             singleStep.stop()
-            let dt = Math.max(46, Math.min(150, elapsed))
+            // 连翻最高吃满输入节拍（约一帧一张），不再人为压到 46ms 以上。
+            let dt = Math.max(16, Math.min(150, elapsed))
             let continuing = cruise.running && direction === sign
             period = continuing ? period * .82 + dt * .18 : dt
             direction = sign

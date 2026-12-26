@@ -78,6 +78,8 @@ class Runtime:
         self.settings_bridge.themeChanged.connect(self._on_theme_changed)
         self.settings_bridge.settingsChanged.connect(self._on_settings_changed)
         self.settings_bridge.qualityModeChanged.connect(self._on_quality_changed)
+        self.settings_bridge.viewerOriginalNavChanged.connect(
+            self._on_viewer_original_nav_changed)
         self.settings_bridge.thumbCacheMbChanged.connect(self._on_thumb_cache_changed)
 
         # 启动时让上次保存的画质模式立即生效
@@ -140,6 +142,18 @@ class Runtime:
         if callable(setter):
             try:
                 setter(str(getattr(self.config, "quality_mode", "auto")))
+            except Exception:
+                pass
+
+    def _on_viewer_original_nav_changed(self, enabled: bool = True) -> None:
+        """「始终呈现原图」切换 → 让查看器立即按新策略刷新当前图。"""
+        bridge = getattr(self, "viewer_bridge", None)
+        if bridge is None:
+            return
+        refresh = getattr(bridge, "refreshOriginalPreference", None)
+        if callable(refresh):
+            try:
+                refresh()
             except Exception:
                 pass
 

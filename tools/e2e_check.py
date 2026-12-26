@@ -136,6 +136,18 @@ def main() -> int:
     _ab.REJECT_LOG_FILE = _ai_tmp / "ai_reject_log.json"
 
     app_bridge = AppBridge()
+    # 测试隔离：保存统一写临时目录，避免覆盖用户真实的配置与会话记录。
+    _isolated = Path(tempfile.mkdtemp(prefix="e2e_cfg_"))
+    app_bridge.config.path = _isolated / "config.json"
+    from app.core.session import Session as _Session
+    _old_session = app_bridge.media_model.session
+    app_bridge.media_model.session = _Session(_isolated / "session.json",
+                                              app_bridge.media_model)
+    if _old_session is not None:
+        try:
+            _old_session.deleteLater()
+        except Exception:
+            pass
     config = app_bridge.config
     viewer_bridge = ViewerBridge(app_bridge.media_model, config, app_bridge.perf)
     settings_bridge = SettingsBridge(config)

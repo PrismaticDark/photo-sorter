@@ -127,7 +127,23 @@ def main() -> int:
     _ab.REJECT_LOG_FILE = _ai_tmp / "ai_reject_log.json"
 
     app_bridge = AppBridge()
+    # 测试隔离：沿用读到的配置值做用例，但所有保存都落到临时目录，
+    # 绝不覆盖用户真实的 ~/.photo_viewer/config.json 与 session.json。
+    _isolated = Path(tempfile.mkdtemp(prefix="ring_cfg_"))
+    app_bridge.config.path = _isolated / "config.json"
+    from app.core.session import Session as _Session
+    _old_session = app_bridge.media_model.session
+    app_bridge.media_model.session = _Session(_isolated / "session.json",
+                                              app_bridge.media_model)
+    if _old_session is not None:
+        try:
+            _old_session.deleteLater()
+        except Exception:
+            pass
     config = app_bridge.config
+    # 下面的旧路径用例验证「关闭原图模式」时的低清预览 / 缩略图快通道；
+    # 原图模式（默认开启）在文件末尾单独验证。
+    config.viewer_original_nav = False
     viewer_bridge = ViewerBridge(app_bridge.media_model, config, app_bridge.perf)
     settings_bridge = SettingsBridge(config)
     process_bridge = ProcessBridge(app_bridge.media_model, config)
@@ -464,10 +480,10 @@ def main() -> int:
     # ---- 详情态翻页与标记
     viewer_bridge.next()
     pump(25)
-    check("详情态切换有连续过渡",
+    check("详情态翻页硬切（无过渡，直接落位）",
           viewer_bridge.currentIndex == 1
           and float(ring.property("targetPos")) == 1
-          and 0 <= float(ring.property("centerPos")) < 1)
+          and abs(float(ring.property("centerPos")) - 1) < 0.002)
     pump(260)
     check("详情态切换落位", abs(float(ring.property("centerPos")) - 1) < 0.002)
     viewer_bridge.markDelete()
@@ -870,12 +886,13 @@ def main() -> int:
     pump(430)
     ring.enterDetail(False)
     viewer_bridge.markPending()
-    wait_for_frame("markProgress", 0.42)
-    check("单张预览下待定后撤、下一张淡入补位",
-          ring.property("markDir") == 0 and card_at(3).z() < card_at(4).z()
-          and 0 < card_at(4).opacity() < 1 and card_at(3).property("xs") < 1)
+    pump(20)
+    check("单张预览下待定直接硬切到下一张（无过渡动画）",
+          viewer_bridge.currentIndex == 4 and not ring.property("markSlideActive")
+          and abs(float(ring.property("centerPos")) - float(ring.property("targetPos"))) < 0.001
+          and 3 not in valid_indices())
     viewer_bridge.undo()
-    pump(430)
+    pump(120)
     ring.enterRing(False)
     check_return(2, 1)
     check_return(1, -1)
@@ -968,6 +985,60 @@ def main() -> int:
           "idx=%s mark=%s" % (viewer_bridge.currentIndex,
                               app_bridge.media_model.markOf(3)))
 
+    # ================================================================ 始终呈现原图（默认开启）
+    _PHASE[0] = "original"
+    print("\n=== 始终呈现原图：连翻不渲染缩略图 / 低清预览 ===")
+    config.viewer_original_nav = True
+    viewer_bridge.openIndex(0)
+    pump(600)
+    # 模拟「关闭开关期间留下的缩略图缓存」：提供器不得再返回它；
+    # 打开开关时必须立刻清掉并推进版本，避免旧 URL 继续闪低清纹理。
+    _stale = QImage(256, 192, QImage.Format_RGB32)
+    config.viewer_original_nav = False
+    _stale_ver = viewer_bridge._store_thumb_now(999999, _stale)
+    config.viewer_original_nav = True
+    check("始终呈现原图：提供器绝不返回缩略图",
+          viewer_bridge.cachedImage(999999) is None)
+    viewer_bridge.refreshOriginalPreference()
+    with viewer_bridge._cache_lock:
+        _stale_gone = 999999 not in viewer_bridge._cache
+    check("始终呈现原图：开启后立即清掉旧缩略图缓存并推进版本",
+          _stale_gone
+          and int(viewer_bridge._version_of(999999)) > int(_stale_ver),
+          "gone=%s ver=%s->%s" % (_stale_gone, _stale_ver,
+                                  viewer_bridge._version_of(999999)))
+    item1 = viewer_bridge._item(1)
+    mid1 = int(item1.get("mediaId", 0))
+    with viewer_bridge._cache_lock:
+        viewer_bridge._cache.pop(mid1, None)
+    viewer_bridge._inflight.discard(mid1)
+    viewer_bridge._preview_ids.discard(mid1)
+    # 两次翻页间隔远小于 160ms → 处于高速连翻窗口
+    viewer_bridge.openIndex(0)
+    viewer_bridge.openIndex(1)
+    pump(800)
+    with viewer_bridge._cache_lock:
+        e_orig = viewer_bridge._cache.get(mid1)
+    check("始终呈现原图：高速连翻也不走低清预览，直接解出原图分辨率",
+          e_orig is not None and not bool(e_orig.get("thumb"))
+          and int(e_orig.get("edge", 0)) >= 640,
+          "edge=%s thumb=%s" % (e_orig.get("edge") if e_orig else None,
+                                e_orig.get("thumb") if e_orig else None))
+    with viewer_bridge._cache_lock:
+        viewer_bridge._cache.pop(mid1, None)
+    viewer_bridge._inflight.discard(mid1)
+    viewer_bridge._preview_ids.discard(mid1)
+    viewer_bridge.openIndex(1)
+    pump(80)
+    with viewer_bridge._cache_lock:
+        e_early = viewer_bridge._cache.get(mid1)
+    check("始终呈现原图：单张翻页不会先塞入缩略图打底",
+          e_early is None or not bool(e_early.get("thumb")),
+          "edge=%s thumb=%s" % (e_early.get("edge") if e_early else None,
+                                e_early.get("thumb") if e_early else None))
+    pump(500)
+    config.viewer_original_nav = True
+
     # ================================================================ 汇总
     failed = [c for c in checks if not c[1]]
     print("\n=== 汇总 ===")
@@ -979,10 +1050,13 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except SystemExit:
-        raise
-    except Exception:
-        traceback.print_exc()
-        sys.exit(3)
+    # 设置和选片进度均写入临时目录，不使用日常配置或最近目录。
+    with tempfile.TemporaryDirectory(prefix="ring_home_", ignore_cleanup_errors=True) as _home:
+        os.environ["USERPROFILE"] = os.environ["HOME"] = _home
+        try:
+            sys.exit(main())
+        except SystemExit:
+            raise
+        except Exception:
+            traceback.print_exc()
+            sys.exit(3)

@@ -625,7 +625,9 @@ Item {
                                     color: Tokens.textPrimary
                                 }
                                 Text {
-                                    text: "影响解码分辨率"
+                                    width: parent.width
+                                    text: "关闭「始终呈现原图」后生效"
+                                    elide: Text.ElideRight
                                     font.family: Tokens.fontFamily
                                     font.pixelSize: Tokens.fontFootnote
                                     color: Tokens.textSecondary
@@ -638,23 +640,74 @@ Item {
 
                                 GlassChip {
                                     text: "自动"
+                                    enabled: root.bridge ? !root.bridge.viewerOriginalNav : true
                                     selected: root.bridge && root.bridge.qualityMode === "auto"
                                     onClicked: if (root.bridge) root.bridge.setQualityMode("auto")
                                 }
                                 GlassChip {
                                     text: "高"
+                                    enabled: root.bridge ? !root.bridge.viewerOriginalNav : true
                                     selected: root.bridge && root.bridge.qualityMode === "high"
                                     onClicked: if (root.bridge) root.bridge.setQualityMode("high")
                                 }
                                 GlassChip {
                                     text: "中"
+                                    enabled: root.bridge ? !root.bridge.viewerOriginalNav : true
                                     selected: root.bridge && root.bridge.qualityMode === "medium"
                                     onClicked: if (root.bridge) root.bridge.setQualityMode("medium")
                                 }
                                 GlassChip {
                                     text: "低"
+                                    enabled: root.bridge ? !root.bridge.viewerOriginalNav : true
                                     selected: root.bridge && root.bridge.qualityMode === "low"
                                     onClicked: if (root.bridge) root.bridge.setQualityMode("low")
+                                }
+                            }
+                        }
+                    }
+
+                    // 始终呈现原图（单张 / 连翻都不渲染缩略图或低清预览）
+                    Rectangle {
+                        width: parent.width
+                        height: 72
+                        radius: Tokens.radiusL
+                        color: Tokens.surface
+                        border.width: 1
+                        border.color: Tokens.separator
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: Tokens.spaceL
+                            anchors.rightMargin: Tokens.spaceL
+                            spacing: Tokens.spaceM
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 70
+                                spacing: 2
+
+                                Text {
+                                    text: "始终呈现原图"
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.fontBody
+                                    font.weight: Font.DemiBold
+                                    color: Tokens.textPrimary
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: "翻页直接解码原图显示，不渲染缩略图和低清预览，清晰度不随速度下降"
+                                    elide: Text.ElideRight
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.fontFootnote
+                                    color: Tokens.textSecondary
+                                }
+                            }
+
+                            GlassSwitch {
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: root.bridge ? root.bridge.viewerOriginalNav : true
+                                onToggled: function (v) {
+                                    if (root.bridge) root.bridge.setViewerOriginalNav(v)
                                 }
                             }
                         }
