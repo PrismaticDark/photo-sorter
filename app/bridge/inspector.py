@@ -1,11 +1,10 @@
 """选片工具。后台解码可见区域，Qt 主线程只接收当前请求的结果。"""
 from __future__ import annotations
 
-import os
 import threading
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, Property, QRect, Signal, Slot, Qt
+from PySide6.QtCore import QObject, QRect, Signal, Slot, Qt
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
 from app.core.decoder import decode_image, decode_video_frame
@@ -51,9 +50,6 @@ def read_region(path, kind, rect, edge):
 class Inspector(QObject):
     ready = Signal(str, int, str, "QVariantList", str)
     _returned = Signal(object)
-    groupsChanged = Signal()
-    _groupResult = Signal(object)
-    _progress = Signal(int, int)
 
     def __init__(self, model, parent):
         super().__init__(parent)
@@ -64,17 +60,11 @@ class Inspector(QObject):
         self._serial = 0
         self._requests = {}
         self._returned.connect(self._accept, Qt.QueuedConnection)
-        self._groupResult.connect(self._finish_groups, Qt.QueuedConnection)
-        self._progress.connect(self._progress_update, Qt.QueuedConnection)
-        self._groups = []
-        self._group_gen = 0
-        self._percent = -1
         self._channel = f"inspect-{id(self)}-"
         if hasattr(model, "modelReset"):
             model.modelReset.connect(self.reset)
 
     def reset(self):
-        self.cancelGroups()
         for token in list(self._requests):
             self.release(token)
         with self._lock:
@@ -131,68 +121,3 @@ class Inspector(QObject):
             while len(self._images) > 1 and sum(i.sizeInBytes() for i in self._images.values()) > 128 << 20:
                 self._images.popitem(last=False)
         self.ready.emit(token, mid, "image://viewer/inspect/" + key, list(rect), "")
-
-    groups = Property("QVariantList", lambda self: self._groups, notify=groupsChanged)
-    progress = Property(int, lambda self: self._percent, notify=groupsChanged)
-
-    @Slot()
-    def cancelGroups(self):
-        self._group_gen += 1
-        self._groups = []
-        self._percent = -1
-        self.groupsChanged.emit()
-
-    @Slot("QVariantList")
-    def groupSimilar(self, ids):
-        self.cancelGroups()
-        generation = self._group_gen
-        photos = []
-        for mid in ids:
-            row = self.model.indexOfMediaId(mid)
-            if row >= 0:
-                data = self.model.get(row)
-                if data["kind"] != "video":
-                    photos.append((mid, data["path"], data["shotTime"]))
-        self._percent = 0
-        self.groupsChanged.emit()
-
-        def group():
-            from app.core.photo_analysis import (load_preview, hist_signature, grid_signature,
-                                                 cluster_bursts, dhash)
-            signatures = []
-            for n, (mid, path, stamp) in enumerate(photos):
-                if generation != self._group_gen:
-                    return []
-                try:
-                    pixels = load_preview(path, max_edge=192)
-                    if pixels is not None:
-                        signatures.append(dict(id=mid, path=path, shot_time=stamp,
-                                               hist=hist_signature(pixels), grid=grid_signature(pixels),
-                                               dhash=dhash(pixels)))
-                except Exception:
-                    continue
-                if n % 8 == 0:
-                    self._progress.emit(generation, int(100 * n / len(photos)))
-            clusters = cluster_bursts(signatures, min_group=2, max_group=32,
-                                      tiers=((10, .65), (180, .80)), anchor_min=.58)
-            return [dict(ids=[p["id"] for p in cluster],
-                         label=os.path.basename(cluster[0]["path"]))
-                    for cluster in clusters if len(cluster) >= 2]
-
-        self._engine.submit(group, lane=Priority.BACKGROUND, name="similar",
-                            on_done=lambda result: self._groupResult.emit((generation, result)),
-                            on_error=lambda exc: self._groupResult.emit((generation, None)))
-
-    @Slot(int, int)
-    def _progress_update(self, generation, percent):
-        if generation == self._group_gen:
-            self._percent = percent
-            self.groupsChanged.emit()
-
-    @Slot(object)
-    def _finish_groups(self, value):
-        generation, groups = value
-        if generation == self._group_gen:
-            self._groups = groups or []
-            self._percent = 100 if groups is not None else -2
-            self.groupsChanged.emit()

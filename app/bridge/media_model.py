@@ -374,6 +374,7 @@ class MediaModel(QAbstractListModel):
     marksChanged = Signal()
     countChanged = Signal()
     folderPathChanged = Signal()
+    folderPreviewReady = Signal(str, int, int, "QVariantList")
     metaChanged = Signal()
     metadataReady = Signal(int)
     centerIndexChanged = Signal()
@@ -503,6 +504,48 @@ class MediaModel(QAbstractListModel):
             self.listFailed.connect(self._on_failed)
 
     # ------------------------------------------------------------------ 引擎接入
+
+    @Slot(str, int, int)
+    def requestFolderPreview(self, folder, count, size):
+        if not folder or os.path.normcase(os.path.dirname(folder)) != os.path.normcase(self._folder):
+            return
+        gen = self._generation
+        count = min(9, max(1, count))
+        size = min(512, max(48, size))
+
+        def preview():
+            urls = []
+            paths = drop_raw_duplicates(list_media(folder))
+            for path in paths:
+                if gen != self._generation or len(urls) == count:
+                    break
+                kind = kind_of(path)
+                if kind == "video":
+                    continue
+                variant = RAW_DECODE_VARIANT if kind == "raw" else ""
+                try:
+                    version = self._source_token(path)
+                    token = self._thumb_token(path, size, variant, version)
+                    if self._provider.peek(token) is None:
+                        image = self.cache.get(path, size, variant)
+                        if image is None:
+                            image = decode_image(path, max_edge=size)
+                            if image is None or image.isNull():
+                                continue
+                            self.cache.put(path, size, image, variant, expect=version)
+                        if self._source_token(path) != version or gen != self._generation:
+                            continue
+                        self._provider.register(token, image)
+                        self._token_registry.remember(token, path, size, variant)
+                    urls.append("image://thumb/" + token)
+                except Exception:
+                    continue
+            return urls
+
+        self._engine.submit(preview, lane=Priority.PREFETCH, channel=self._channel,
+                            key=(self._channel, gen, folder, count, size), name="folder-preview",
+                            on_done=lambda urls: gen == self._generation and
+                            _emit(self.folderPreviewReady, folder, count, size, urls))
 
     def thumbProvider(self) -> ThumbImageProvider:  # noqa: N802
         """给 QQmlApplicationEngine.addImageProvider("thumb", ...) 用。"""

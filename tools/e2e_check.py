@@ -1,17 +1,24 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""端到端功能自检：offscreen 模式下走完统一模式与设置内 AI 配置的完整交互链路。
+"""端到端功能自检（offscreen）：覆盖当前版本的完整交互链路。
+
+说明
+----
+云端 AI 审片（AI 复查）界面已临时下线，本脚本按「界面无 AI 入口」的现状重写：
+不再包含 AI 审片分栏 / AI 配置读写 / AI 原地筛选等旧用例，
+并新增回归检查，确认 AI 相关入口确实已从界面消失。
+后端 ai_bridge.py 仍按真实启动方式注册到 QML 上下文，保证加载路径与 main.py 一致。
 
 覆盖流程
 --------
-1. 加载 Main.qml（验证无 QML 错误与警告）
-2. 扫描临时目录 → canvasModel 出节点 + 统一工作区加载
-3. 从工作区进入查看器 → viewerBridge 自动打开第 0 张
-4. 下一张 / 标记删除 / 收藏 / 撤销
-5. 走完最后一张 → 自动进入核对清单
-6. 打开独立设置弹窗 → 切换主题 / 外观模式 / 6 个分栏（含「AI 审片」）
-7. 在设置「AI 审片」分栏内测试配置读写与磁盘持久化
-8. 统一工作区 AI 原地筛选、排序、回收站复选框与列表视图渲染
+1. 加载 Main.qml（验证无 QML 错误与警告），确认 AI 审片界面入口已移除
+2. 扫描临时目录 → canvasModel 出节点 + 工作区加载（搜索 / 排序 / 批量标记 / 撤销 / 框选）
+3. 从工作区进入查看器 → 自动打开第 0 张、双图对比、标记 / 撤销、核对清单回位
+4. 走完最后一张 → 自动进入核对清单，确认步骤校验
+5. 打开独立设置弹窗 → 6 个分栏（外观 / 快捷键 / 画质与性能 / 收藏 / 识别与分类 / 关于与重置），切换主题与外观模式
+6. 工作区列表视图渲染、跨子集撤销、拖放打开
+7. 子文件夹统一卡片 + 纯文件夹页可滚动、标记后滚动位置保持、排序菜单、框选自动滚屏
+8. 删除完成后界面可恢复（卡死回归）、取消路径、大文件输入 DELETE 授权
 
 用法：
     python tools/e2e_check.py
@@ -181,10 +188,17 @@ def main() -> int:
     if main_content is None:
         return 5
 
-    # 确认旧的独立 AiReviewView 与 aiReview 工具坞入口已彻底移除
-    check("已移除独立 AiReviewView（融合模式）", find_child(window, "AiReviewView") is None)
+    # 云端 AI 审片界面已临时下线：确认入口按钮 / 控制条 / AI 设置按钮均已从界面移除
+    check("已移除 AI 审片入口按钮", find_by_object_name(window, "aiToggleBtn") is None)
+    check("已移除 AI 审片控制条", find_by_object_name(window, "unifiedAiBar") is None)
+    check("已移除 AI 设置快捷入口", find_by_object_name(window, "aiSettingsBtn") is None)
+    ws_probe = find_child(window, "WorkspaceView")
+    check("工作区已无 AI 筛选 / AI 等级状态",
+          ws_probe is not None and ws_probe.property("aiFilter") is None
+          and ws_probe.property("aiVersion") is None
+          and ws_probe.property("aiBarOpen") is None)
     dock_actions = [str(a.get("id")) for a in (settings_bridge.dockActions or [])]
-    check("工具坞已移除冗余 aiReview 项", "aiReview" not in dock_actions, str(dock_actions))
+    check("工具坞不含 aiReview 项", "aiReview" not in dock_actions, str(dock_actions))
     check("默认工具坞不含 aiReview", "aiReview" not in list(DEFAULT_DOCK_BUTTONS))
 
     # ---------------------------------------------------------------- 2. 扫描
@@ -340,6 +354,9 @@ def main() -> int:
 
     pump(450)
     viewer = find_child(window, "ViewerView")
+    check("查看器已移除 AI 建议卡片绑定",
+          viewer is not None and viewer.property("aiLevel") is None
+          and viewer.property("aiVersion") is None)
     ring = find_by_object_name(viewer, "viewerRing")
     QMetaObject.invokeMethod(viewer, "startComparison", Qt.DirectConnection)
     pump(400)
@@ -463,70 +480,48 @@ def main() -> int:
     pump(120)
     check("三次确认后可开始处理", process_bridge.canStart is True)
 
-    # ---------------------------------------------------------------- 5. 独立设置弹窗 & AI 审片配置
+    # ---------------------------------------------------------------- 5. 独立设置弹窗
     _PHASE[0] = "settings"
-    print("\n=== 5. 设置弹窗（6 分栏 + AI 审片配置链路） ===")
+    print("\n=== 5. 设置弹窗（6 分栏，无 AI 审片分栏） ===")
     QMetaObject.invokeMethod(main_content, "openSettings",
                              Qt.QueuedConnection,
-                             Q_ARG("QVariant", "ai"))
+                             Q_ARG("QVariant", "appearance"))
     pump(350)
     check("设置弹窗已打开", bool(main_content.property("settingsDialogOpen")) is True)
 
     settings_view = find_child(window, "SettingsView")
     check("找到 SettingsView 实例", settings_view is not None)
     if settings_view is not None:
-        check("openSettings('ai') 直接定位到 AI 审片分栏 (index=4)",
-              int(settings_view.property("currentIndex")) == 4,
+        sections = settings_view.property("sections")
+        if hasattr(sections, "toVariant"):
+            sections = sections.toVariant()
+        sections = sections or []
+        labels = [str(s.get("label", "")) for s in sections if isinstance(s, dict)]
+        ids = [str(s.get("id", "")) for s in sections if isinstance(s, dict)]
+        check("设置共 6 个分栏", len(labels) == 6 and "classification" in ids, str(labels))
+        check("设置导航不再包含「AI 审片」分栏",
+              all("AI" not in lab for lab in labels) and "ai" not in ids, str(labels))
+        check("openSettings('appearance') 定位到外观分栏 (index=0)",
+              int(settings_view.property("currentIndex")) == 0,
               "idx=%s" % settings_view.property("currentIndex"))
+        check("设置页已无 AI 配置输入框 / 开关",
+              find_by_object_name(settings_view, "aiApiKeyField") is None
+              and find_by_object_name(settings_view, "aiCloudSwitch") is None
+              and find_by_object_name(settings_view, "aiModelField") is None)
         # 逐个切换 6 个设置分栏验证无运行期错误
         for i in range(6):
             settings_view.setProperty("currentIndex", i)
             pump(180)
         check("设置页 6 个分栏全部无错渲染", True)
-
-        # 切回 AI 审片分栏测试配置读写与落盘
-        settings_view.setProperty("currentIndex", 4)
-        pump(200)
-        for field_name, prop in (
-            ("aiApiKeyField", "apiKey"),
-            ("aiBaseUrlField", "baseUrl"),
-            ("aiModelField", "model"),
-            ("aiProviderField", "provider"),
-        ):
-            field = find_by_object_name(settings_view, field_name)
-            check("设置内找到 %s" % field_name, field is not None)
-            if field is None:
-                continue
-            sample = "e2e-%s" % prop
-            QMetaObject.invokeMethod(field, "setValue", Q_ARG("QVariant", sample))
-            pump(100)
-            check("%s 写回 aiBridge" % field_name, str(getattr(ai_bridge, prop, "")) == sample)
-
-        pump(700)
-        saved = _ab.CONFIGS_FILE.read_text(encoding="utf-8") if _ab.CONFIGS_FILE.exists() else ""
-        # API Key 走 DPAPI 加密落盘，文件里查不到明文，要解密后再比对
-        back_key = ""
-        try:
-            import json as _json
-
-            blob = _json.loads(saved) if saved else {}
-            for item in blob.get("configs", []):
-                token = item.get("api_key_dpapi") or ""
-                if token:
-                    back_key = _ab._unprotect_key(str(token))
-                    break
-                if item.get("api_key"):
-                    back_key = str(item.get("api_key"))
-                    break
-        except Exception:
-            back_key = ""
-        check("AI 配置已落盘（Key 可解密还原）", back_key == "e2e-apiKey",
-              "key=%r" % back_key)
-
-        ai_bridge.setApiKey("")
-        pump(80)
-        missing = ai_bridge._missing_config_fields()
-        check("缺 API Key 时准确提示", "API Key" in missing and "模型名称" not in missing)
+        # 传入已下线的 "ai" 分区 id 时，不能把设置页切成空白
+        QMetaObject.invokeMethod(main_content, "openSettings",
+                                 Qt.QueuedConnection,
+                                 Q_ARG("QVariant", "ai"))
+        pump(250)
+        idx_after_bad = int(settings_view.property("currentIndex"))
+        check("传入已下线的 'ai' 分区不会进入空白页",
+              bool(main_content.property("settingsDialogOpen")) and 0 <= idx_after_bad < 6,
+              "idx=%s" % idx_after_bad)
 
     # 主题与深浅色模式切换
     orig_theme = str(settings_bridge.theme)
@@ -543,9 +538,9 @@ def main() -> int:
     pump(200)
     check("设置弹窗已关闭", bool(main_content.property("settingsDialogOpen")) is False)
 
-    # ---------------------------------------------------------------- 6. 统一工作区 AI 融合测试
+    # ---------------------------------------------------------------- 6. 工作区列表视图与跨子集撤销
     _PHASE[0] = "unified"
-    print("\n=== 6. 统一工作区 AI 融合（原地筛选 + 回收站开关 + 列表视图） ===")
+    print("\n=== 6. 工作区（列表视图 + 跨子集撤销 + 拖放） ===")
     QMetaObject.invokeMethod(main_content, "setScreen",
                              Qt.QueuedConnection,
                              Q_ARG("QVariant", "canvas"))
@@ -553,47 +548,13 @@ def main() -> int:
     ws = find_child(window, "WorkspaceView")
     check("找到 WorkspaceView 实例", ws is not None)
     if ws is not None:
-        # 注入模拟 AI 结果验证原地筛选与列表 AI 列
-        ai_bridge._results[files[0]] = {"path": files[0], "level": "blue", "reason": "光线通透", "stage": "vlm"}
-        ai_bridge._results[files[1]] = {"path": files[1], "level": "green", "reason": "构图平稳", "stage": "vlm"}
-        ai_bridge._results[files[2]] = {"path": files[2], "level": "red", "reason": "主体失焦", "stage": "local"}
-        # 直接写 _results 绕过了正常写入路径，要手动让缓存失效（否则查表仍是空的）
-        ai_bridge._invalidate_result_maps()
-        ai_bridge.resultsChanged.emit()
-        ai_bridge.statsChanged.emit()
-        ws.setProperty("aiBarOpen", True)
-        pump(200)
-
-        invoke(ws, "selectAll")
-        ws.setProperty("aiFilter", "blue")
-        pump(150)
-        check("AI 筛选「值得收藏」仅保留 1 张", len((ws.property("items").toVariant() if hasattr(ws.property("items"), "toVariant") else ws.property("items")) or []) == 1)
-
-        check("AI 分级隐藏的照片不再参与批量选择", ws.property("selectionCount") == 1)
-        invoke(ws, "clearSelection")
-        ws.setProperty("aiFilter", "all")
-        pump(150)
-        check("AI 筛选「全部」恢复 4 张", len((ws.property("items").toVariant() if hasattr(ws.property("items"), "toVariant") else ws.property("items")) or []) == 4)
-
-        # 测试回收站 GlassCheck 切换（验证不再赋 undefined）
-        recycle_chk = find_by_object_name(ws, "aiRecycleCheck")
-        check("找到回收站 GlassCheck", recycle_chk is not None)
-        if recycle_chk is not None:
-            recycle_chk.setProperty("checked", False)
-            recycle_chk.toggled.emit()
-            pump(100)
-            check("回收站开关同步到 aiPreferRecycle=False",
-                  ws.property("aiPreferRecycle") is False)
-            recycle_chk.setProperty("checked", True)
-            recycle_chk.toggled.emit()
-            pump(100)
-            check("回收站开关同步到 aiPreferRecycle=True",
-                  ws.property("aiPreferRecycle") is True)
-
-        # 切到列表视图验证 AI 结论列无警告渲染
+        check("工作区不再暴露 AI 审片运行状态",
+              ws.property("aiCloudEnabled") is None and ws.property("folderAiStats") is None
+              and ws.property("aiPreferRecycle") is None)
+        # 切到列表视图验证（已无 AI 结论列）
         ws.setProperty("viewMode", 1)
         pump(250)
-        check("列表视图（含 AI 结论列）渲染完成", int(ws.property("viewMode")) == 1)
+        check("列表视图渲染完成", int(ws.property("viewMode")) == 1)
         ws.setProperty("viewMode", 0)
         pump(150)
 

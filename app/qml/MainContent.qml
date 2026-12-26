@@ -14,9 +14,9 @@ import dock
  *
  * 统一模式架构：
  *   - WelcomeView ：工作目录选择页
- *   - WorkspaceView：照片工作区（已融合普通浏览 + AI 审片，一屏完成）
- *   - ViewerView  ：沉浸式看图器（含 AI 建议卡片）
- *   - SettingsDialog：独立设置弹窗（含「AI 审片」配置分栏）
+ *   - WorkspaceView：照片工作区（普通浏览，一屏完成）
+ *   - ViewerView  ：沉浸式看图器
+ *   - SettingsDialog：独立设置弹窗（云端 AI 审片界面已临时下线）
  *   - ReviewDialog  ：三步核对清单弹窗
  */
 Item {
@@ -145,7 +145,7 @@ Item {
         id: contentArea
         anchors.fill: parent
 
-        // ---------------------------------------------------------------- 统一工作区（普通 + AI 审片融合）
+        // ---------------------------------------------------------------- 工作区（云端 AI 审片界面已临时下线）
         Item {
             id: canvasLayer
             objectName: "canvasLayer"
@@ -179,6 +179,10 @@ Item {
                     root.openSettings(sectionId);
                 }
                 onReviewRequested: root.openReview("canvas")
+                onGroupRequested: function(mid, members, compare) {
+                    if (root.openSequenceInViewer(mid, members) && compare)
+                        viewerView.startComparison()
+                }
                 onSequenceRequested: function(ids, compare) {
                     if (ids.length && root.openSequenceInViewer(ids[0], ids) && compare)
                         viewerView.startComparison();

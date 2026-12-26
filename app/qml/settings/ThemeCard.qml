@@ -36,23 +36,41 @@ Item {
     // ------------------------------------------------------------------
     // 预览色板
     // ------------------------------------------------------------------
-    Rectangle {
+    // 注意：QML 的 clip:true 只按矩形外框裁剪、不认 radius，且子项会画在父项描边之上。
+    // 之前深色底块直接锚到 parent 左/下/右，方角会戳出圆角外（左下/右下露出黑角）。
+    // 这里改为纯几何拼接：底层满铺圆角深色块，上层用「顶部圆角矩形 + 内部补条」盖出浅底，
+    // 所有外轮廓都由 Rectangle 自身的圆角抗锯齿绘制，无需 clip 也不会越界。
+    Item {
         id: preview
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: 56
-        radius: Tokens.radiusS
-        clip: true
-        color: root.cBgTop
 
-        // 下半部用深色调，模拟深色外观
+        // 底层：整块圆角深色块，下半部自然露出，左右下角严格贴合 radiusS 圆弧
         Rectangle {
-            anchors.bottom: parent.bottom
+            anchors.fill: parent
+            radius: Tokens.radiusS
+            color: root.cBgBottom
+        }
+
+        // 上层：顶部圆角浅底（占上方 55%，下方 45% 留给深色底）
+        Rectangle {
+            id: topBg
+            anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: parent.height * 0.45
-            color: root.cBgBottom
+            height: parent.height * 0.55
+            radius: Tokens.radiusS
+            color: root.cBgTop
+        }
+        // 补平 topBg 下缘的两个圆角：从 y=radius（两侧已是全宽）到浅底底边，远离外轮廓圆角
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            y: topBg.radius
+            height: Math.max(0, topBg.height - topBg.radius)
+            color: root.cBgTop
         }
 
         // 强调色圆点

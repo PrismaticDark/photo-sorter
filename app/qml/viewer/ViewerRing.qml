@@ -640,9 +640,9 @@ Item {
                 && !video;
         if (markSlideActive && !markContinue)
             clearMarkSlide();
-        navAnim.stop();
         var target = ring._logicalPosFor(idx);
         if (markContinue) {
+            navAnim.stop();
             // 逻辑坐标不变：新旧中心与右邻图留在原位，交给 markProgress 同步让位
             ring.centerPos = target;
             ring.targetPos = target;
@@ -660,16 +660,16 @@ Item {
                       || Math.abs(target - _lastTargetPos) > 1 || jump < 0.001;
         targetPos = target;
         if (instant) {
-            centerPos = target;
+            navAnim.stop()
+            centerPos = target
+        } else if (_rapidNav && Math.abs(target - _lastTargetPos) === 1) {
+            navAnim.follow(elapsed, target - _lastTargetPos)
         } else {
-            var limit = _rapidNav ? 1.18 : 1.0;
-            if (jump > limit)
-                centerPos = target - Math.sign(target - centerPos) * limit;
-            navAnim.from = centerPos;
-            navAnim.to = target;
-            navAnim.duration = _rapidNav ? Math.max(90, Math.min(160, elapsed))
-                                         : (mode === "detail" ? 195 : 260);
-            navAnim.start();
+            navAnim.stop()
+            singleStep.from = centerPos
+            singleStep.to = target
+            singleStep.duration = mode === "detail" ? 195 : 260
+            singleStep.start()
         }
         ring._lastTarget = idx;
         ring._lastTargetPos = target;
@@ -779,7 +779,7 @@ Item {
     function requestLayout() {
         if (ring.visible) Qt.callLater(ring._syncCards);
     }
-    onCenterPosChanged: requestLayout()
+    onCenterPosChanged: if (visible) _syncCards()
     // 上下滑出与补位必须在同一个动画采样点更新，避免延迟到下一轮事件。
     onMarkProgressChanged: {
         if (visible && markSlideActive && markDir !== 0)
@@ -789,8 +789,53 @@ Item {
     }
     onDetailMixChanged: requestLayout()
 
-    NumberAnimation {
+    // Rapid navigation keeps its render clock across steps. Correct phase once per
+    // input, not every frame: the sawtooth distance to the next integer is not speed.
+    QtObject {
         id: navAnim
+        readonly property bool running: singleStep.running || cruise.running
+        property real period: 50
+        property real speed: 0
+        property int direction: 0
+        function stop() {
+            singleStep.stop()
+            cruise.stop()
+            direction = 0
+        }
+        function follow(elapsed, sign) {
+            singleStep.stop()
+            let dt = Math.max(46, Math.min(150, elapsed))
+            let continuing = cruise.running && direction === sign
+            period = continuing ? period * .82 + dt * .18 : dt
+            direction = sign
+            let lead = Math.abs(ring.targetPos - ring.centerPos)
+            let correction = Math.max(-.12, Math.min(.25, (lead - 1.38) * .38))
+            let wanted = (1 + correction) * 1000 / period
+            speed = continuing ? speed * .65 + wanted * .35 : wanted
+            if (!cruise.running) cruise.start()
+        }
+    }
+    FrameAnimation {
+        id: cruise
+        onTriggered: {
+            let distance = ring.targetPos - ring.centerPos
+            let remaining = Math.abs(distance)
+            let dt = Math.min(.05, frameTime)
+            let travel = dt * navAnim.speed
+            // Only brake in the last fraction of a card, after the input stream stops.
+            if (remaining < .32)
+                travel *= Math.sqrt(remaining / .32)
+            if (remaining <= Math.max(.001, travel)) {
+                stop()
+                ring.centerPos = ring.targetPos
+                ring._applyPendingUrls()
+            } else if (travel > 0) {
+                ring.centerPos += Math.sign(distance) * travel
+            }
+        }
+    }
+    NumberAnimation {
+        id: singleStep
         target: ring
         property: "centerPos"
         easing.type: Easing.BezierSpline

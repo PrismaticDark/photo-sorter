@@ -14,6 +14,22 @@ from pathlib import Path
 _SAVE_LOCK = threading.RLock()
 
 CONFIG_DIR_NAME = ".photo_viewer"
+CLASSIFICATION_OPTIONS = {
+    "storage": ("virtual", "physical"),
+    "opening": ("viewer", "inline", "floating", "workspace"),
+    "scope": ("current", "group", "ask", "inside"),
+    "stack": ("natural", "aligned"),
+    "folder": ("windows", "tiles"),
+    "animation": ("adaptive", "fast", "off"),
+}
+
+
+def classification_options(values=None):
+    data = values if isinstance(values, dict) else {}
+    return {key: data[key] if data.get(key) in choices else choices[0]
+            for key, choices in CLASSIFICATION_OPTIONS.items()}
+
+
 CONFIG_FILE_NAME = "config.json"
 
 #: 基础快捷键（不含动态收藏分类）。
@@ -226,6 +242,7 @@ class Config:
     """应用配置。属性可读可写，load/save 永不抛异常。"""
 
     def __init__(self) -> None:
+        self.classification = classification_options()
         self.path: Path = _default_config_path()
         self.theme: str = "blueWhite"
         self.shortcuts: dict[str, str] = _default_shortcuts()
@@ -419,6 +436,7 @@ class Config:
             self._backup_broken_file()
             return
 
+        self.classification = classification_options(data.get("classification"))
         self.theme = self._as_str(data.get("theme"), defaults["theme"])  # type: ignore[arg-type]
         if self.theme not in THEME_IDS:
             self.theme = defaults["theme"]  # type: ignore[assignment]
@@ -483,6 +501,7 @@ class Config:
     def save(self) -> bool:
         """原子写回磁盘；返回是否保存成功，任何异常都不向外抛。"""
         data = {
+            "classification": self.classification,
             "theme": self.theme,
             "shortcuts": dict(self.shortcuts),
             "favorite_categories": [dict(c) for c in self.favorite_categories],
@@ -525,6 +544,7 @@ class Config:
 
     def reset(self) -> None:
         """全部恢复默认值。"""
+        self.classification = classification_options()
         defaults = _defaults()
         self.theme = defaults["theme"]  # type: ignore[assignment]
         self.shortcuts = _default_shortcuts()

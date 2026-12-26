@@ -6,6 +6,7 @@ __pycache__/
 _shots/
 tools/_out/
 tools/_shots/
+group-check.png
 *.part
 
 # 备份目录（修复前源码快照）

@@ -115,23 +115,6 @@ Item {
     Timer { id: hideTimer; interval: 2400; onTriggered: root.idle = true }
     Shortcut { sequence: "F11"; enabled: root.shortcuts; onActivated: root.toggleFull() }
 
-    // -------------------------------------------------------------- AI 审片建议
-    property int aiVersion: 0
-    readonly property string aiPath: currentInfo.path ? String(currentInfo.path) : ""
-    // 单张查询：不再每次绑定都把整张 results / reasons 表搬到 JS 里再查一个键
-    readonly property string aiLevel: (root.aiVersion,
-        (root.aiPath !== "" && typeof aiBridge !== "undefined" && aiBridge)
-            ? String(aiBridge.aiLevelOf(root.aiPath) || "") : "")
-    readonly property string aiReason: (root.aiVersion,
-        (root.aiPath !== "" && typeof aiBridge !== "undefined" && aiBridge)
-            ? String(aiBridge.aiReasonOf(root.aiPath) || "") : "")
-
-    Connections {
-        target: (typeof aiBridge !== "undefined") ? aiBridge : null
-        function onResultsChanged() { root.aiVersion += 1; }
-        function onResultReady(path, level, reason) { root.aiVersion += 1; }
-    }
-
     // -------------------------------------------------------------- 视口同步
     function syncViewport() {
         if (!bridge || width <= 0 || height <= 0)
@@ -352,53 +335,6 @@ Item {
                     font.pixelSize: Tokens.fontFootnote
                     color: Tokens.textSecondary
                 }
-            }
-        }
-    }
-
-    // -------------------------------------------------------------- AI 审片建议（右上角）
-    Rectangle {
-        id: aiCard
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.topMargin: topBar.height + Tokens.spaceM
-        anchors.rightMargin: root.infoVisible ? (300 + Tokens.spaceL * 2) : Tokens.spaceL
-        Behavior on anchors.rightMargin {
-            NumberAnimation { duration: Tokens.durMed; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
-        }
-        width: Math.min(300, Math.max(200, aiCol.implicitWidth + Tokens.spaceM * 2))
-        height: aiCol.implicitHeight + Tokens.spaceM * 2
-        radius: Tokens.radiusL
-        color: Tokens.surface
-        border.width: 2
-        border.color: root.aiLevel === "blue" ? "#3B82F6"
-                      : (root.aiLevel === "green" ? "#22C55E" : "#EF4444")
-        visible: root.aiLevel !== "" && !root.isVideo && !root.isEmpty
-        z: 18
-
-        Column {
-            id: aiCol
-            anchors.fill: parent
-            anchors.margins: Tokens.spaceM
-            spacing: 4
-
-            Text {
-                width: parent.width
-                text: root.aiLevel === "blue" ? "AI 建议 · 值得收藏"
-                      : (root.aiLevel === "green" ? "AI 建议 · 值得保留" : "AI 建议 · 建议删除")
-                font.family: Tokens.fontFamily
-                font.pixelSize: Tokens.fontCaption
-                font.weight: Font.DemiBold
-                color: root.aiLevel === "blue" ? "#3B82F6"
-                       : (root.aiLevel === "green" ? "#22C55E" : "#EF4444")
-            }
-            Text {
-                width: parent.width
-                wrapMode: Text.WordWrap
-                text: root.aiReason
-                font.family: Tokens.fontFamily
-                font.pixelSize: Tokens.fontFootnote
-                color: Tokens.textSecondary
             }
         }
     }

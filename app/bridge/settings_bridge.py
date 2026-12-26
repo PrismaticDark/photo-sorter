@@ -25,6 +25,7 @@ from app.core.config import (
     DEFAULT_DOCK_BUTTONS,
     DEFAULT_SHORTCUTS,
     Config,
+    CLASSIFICATION_OPTIONS,
     category_key,
     normalize_shortcut_value,
 )
@@ -331,6 +332,17 @@ class SettingsBridge(QObject):
     capturingChanged = Signal()
     largeFileMbChanged = Signal()
     thumbCacheMbChanged = Signal()
+    classificationChanged = Signal()
+    classification = Property("QVariantMap", lambda self: self._config.classification,
+                              notify=classificationChanged)
+
+    @Slot(str, str)
+    def setClassification(self, key, value):
+        if value in CLASSIFICATION_OPTIONS.get(key, ()):
+            self._config.classification[key] = value
+            self._save()
+            self.classificationChanged.emit()
+
     qualityModeChanged = Signal()
     favoriteRootChanged = Signal()
     conflictChanged = Signal()
@@ -959,6 +971,7 @@ class SettingsBridge(QObject):
             if self._config is None:
                 return
             self._config.reset()
+            self.classificationChanged.emit()
             detected = self.detectDesktop()
             if detected and os.path.isdir(detected):
                 self._config.favorite_root = detected

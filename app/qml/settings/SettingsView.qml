@@ -22,17 +22,17 @@ Item {
     property int currentIndex: 0
     property string activeSection: "appearance"
     property string largeFileText: ""
-    property bool aiShowKey: false
-    property bool aiShowPrompt: false
 
     signal closeRequested()
 
+    // 注：云端 AI 审片（AI 复查）界面已临时下线，导航里的「AI 审片」分栏已移除，
+    // 后端 ai_bridge.py 等逻辑保持原样。
     readonly property var sections: [
         { id: "appearance",  label: "外观" },
         { id: "shortcuts",   label: "快捷键" },
         { id: "performance", label: "画质与性能" },
         { id: "favorites",   label: "收藏" },
-        { id: "ai",          label: "AI 审片" },
+        { id: "classification", label: "识别与分类" },
         { id: "about",       label: "关于与重置" }
     ]
 
@@ -62,7 +62,7 @@ Item {
         "点击「修改」后按下新按键，按 Esc 取消",
         "调整预览画质、缩略图和大文件提示",
         "设置收藏目录、分类和文件处理方式",
-        "配置保存在本地 .photo_viewer/ai_configs.json",
+        "本地识别、照片组操作和文件夹预览",
         "查看应用信息或恢复默认设置"
     ]
 
@@ -951,610 +951,75 @@ Item {
                 }
             }
 
-            // ---------------- AI 审片 ----------------
-            Item {
-                id: aiSection
-                objectName: "settingsAiSection"
+            Column {
                 width: contentColumn.width
-                height: aiCol.implicitHeight
                 visible: root.currentIndex === 4
-
-                readonly property var aiCfg: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.currentConfig)
-                    ? aiBridge.currentConfig : ({})
-
-                Column {
-                    id: aiCol
-                    width: parent.width
-                    spacing: Tokens.spaceL
-
-                    // 0) 云端 AI 开关（默认关闭：只做本地判查）
-                    Rectangle {
-                        width: parent.width
-                        height: cloudCol.implicitHeight + Tokens.spaceL * 2
-                        radius: Tokens.radiusL
-                        color: Tokens.surface
-                        border.width: 1
-                        border.color: Tokens.separator
-
+                spacing: Tokens.spaceM
+                Repeater {
+                    model: [
+                        ["storage", "分类方式", "虚拟分类只保存分组日志。实体分类会在确认后移动原文件。", ["虚拟日志", "实体文件夹"], ["virtual", "physical"]],
+                        ["opening", "单击照片组", "右键原地展开，按住 Ctrl 单击选择，按 Esc 返回。", ["查看器", "原地展开", "悬浮窗口", "二级工作区"], ["viewer", "inline", "floating", "workspace"]],
+                        ["scope", "折叠时标记", "适用于收藏、待删、待定和取消标记。整组仅包含符合当前筛选的照片。", ["当前照片", "整组", "每次询问", "进入组内"], ["current", "group", "ask", "inside"]],
+                        ["stack", "堆叠外观", "悬停时滚轮翻片，按住 Shift 滚动工作区。", ["自然错落", "整齐叠放"], ["natural", "aligned"]],
+                        ["folder", "文件夹预览", "预览文件夹内的第一张照片或最多九张照片。", ["Windows", "苹果九宫格"], ["windows", "tiles"]],
+                        ["animation", "自动聚合动画", "分类先保存，再播放动画。随时可以跳过。", ["自适应", "快速", "关闭"], ["adaptive", "fast", "off"]]
+                    ]
+                    delegate: Rectangle {
+                        id: setting
+                        required property var modelData
+                        width: contentColumn.width
+                        height: choices.implicitHeight + 26
+                        radius: Tokens.radiusL; color: Tokens.surface; border.color: Tokens.separator
                         Column {
-                            id: cloudCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.spaceL
-                            spacing: Tokens.spaceXS
-
-                            Item {
-                                width: parent.width
-                                height: 34
-
-                                Column {
-                                    anchors.left: parent.left
-                                    anchors.right: cloudSwitch.left
-                                    anchors.rightMargin: Tokens.spaceM
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 2
-
-                                    Text {
-                                        text: "云端 AI 复审"
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontCallout
-                                        font.weight: Font.DemiBold
-                                        color: Tokens.textPrimary
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: "默认关闭：开始审片只在本机按直方图 / 清晰度判查并给相近照片分组，不联网、不产生费用。"
-                                        wrapMode: Text.WordWrap
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontFootnote
-                                        color: Tokens.textSecondary
-                                    }
-                                }
-
-                                GlassSwitch {
-                                    id: cloudSwitch
-                                    objectName: "aiCloudSwitch"
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    // 审片进行中不允许切换云端模式，避免同一批前后不一致
-                                    enabled: !(typeof aiBridge !== "undefined" && aiBridge && aiBridge.running)
-                                    checked: (typeof aiBridge !== "undefined" && aiBridge)
-                                             ? Boolean(aiBridge.cloudEnabled) : false
-                                    onToggled: {
-                                        if (typeof aiBridge !== "undefined" && aiBridge)
-                                            aiBridge.setCloudEnabled(checked);
-                                    }
-                                }
-                            }
-
+                            id: choices
+                            x: 16; y: 12; width: parent.width - 32
+                            spacing: 6
                             Text {
-                                width: parent.width
-                                text: ((typeof aiBridge !== "undefined" && aiBridge && aiBridge.cloudEnabled)
-                                      ? "当前：云端复审已开启，审片会把缩略图发送到你配置的模型服务。"
-                                      : "当前：纯本地模式，图片不会离开这台电脑。")
-                                      + ((typeof aiBridge !== "undefined" && aiBridge && aiBridge.running)
-                                         ? "（审片进行中，结束后才能切换）" : "")
-                                wrapMode: Text.WordWrap
-                                font.family: Tokens.fontFamily
-                                font.pixelSize: Tokens.fontFootnote
-                                color: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.cloudEnabled)
-                                       ? Tokens.accent : Tokens.textTertiary
+                                text: setting.modelData[1]; color: Tokens.textPrimary
+                                font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontBody; font.weight: Font.DemiBold
                             }
-                        }
-                    }
-
-                    // 0.5) 相近照片归档方式
-                    Rectangle {
-                        width: parent.width
-                        height: archiveCol.implicitHeight + Tokens.spaceL * 2
-                        radius: Tokens.radiusL
-                        color: Tokens.surface
-                        border.width: 1
-                        border.color: Tokens.separator
-
-                        Column {
-                            id: archiveCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.spaceL
-                            spacing: Tokens.spaceXS
-
-                            Item {
-                                width: parent.width
-                                height: 30
-
-                                Column {
-                                    anchors.left: parent.left
-                                    anchors.right: archiveSwitch.left
-                                    anchors.rightMargin: Tokens.spaceM
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 2
-
-                                    Text {
-                                        text: "归档时每组单独建子文件夹"
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontCallout
-                                        font.weight: Font.DemiBold
-                                        color: Tokens.textPrimary
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: "开启：相似照片/<连拍_时间>/ 这样的结构；关闭：所有相近组直接放进同一个「相似照片」文件夹。"
-                                        wrapMode: Text.WordWrap
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontFootnote
-                                        color: Tokens.textSecondary
-                                    }
-                                }
-
-                                GlassSwitch {
-                                    id: archiveSwitch
-                                    objectName: "aiArchiveGroupSwitch"
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    checked: (typeof aiBridge !== "undefined" && aiBridge)
-                                             ? !Boolean(aiBridge.similarFlatten) : true
-                                    onToggled: {
-                                        if (typeof aiBridge !== "undefined" && aiBridge)
-                                            aiBridge.setSimilarFlatten(!checked);
-                                    }
-                                }
+                            Text {
+                                width: parent.width; wrapMode: Text.Wrap
+                                text: setting.modelData[2]; color: Tokens.textSecondary
+                                font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
                             }
-                        }
-                    }
-
-                    // 1) 配置档位切换卡
-                    Rectangle {
-                        width: parent.width
-                        height: aiProfileCol.implicitHeight + Tokens.spaceL * 2
-                        radius: Tokens.radiusL
-                        color: Tokens.surface
-                        border.width: 1
-                        border.color: Tokens.separator
-
-                        Column {
-                            id: aiProfileCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.spaceL
-                            spacing: Tokens.spaceS
-
-                            Item {
-                                width: parent.width
-                                height: 30
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "模型配置档"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontCallout
-                                    font.weight: Font.DemiBold
-                                    color: Tokens.textPrimary
-                                }
-
-                                Row {
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: Tokens.spaceXS
-
-                                    GlassButton {
-                                        text: "新建配置"
-                                        icon: "add"
-                                        fontSize: Tokens.fontCaption
-                                        height: 28
-                                        horizontalPadding: 10
-                                        verticalPadding: 0
-                                        onClicked: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.addConfig("新建配置", "OpenAI 兼容", "https://api.openai.com/v1", "gpt-4o-mini", "");
-                                        }
-                                    }
-
-                                    GlassButton {
-                                        text: "删除"
-                                        danger: true
-                                        fontSize: Tokens.fontCaption
-                                        height: 28
-                                        horizontalPadding: 10
-                                        verticalPadding: 0
-                                        enabled: typeof aiBridge !== "undefined" && aiBridge && aiBridge.configs && aiBridge.configs.length > 1
-                                        onClicked: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge && aiSection.aiCfg.id)
-                                                aiBridge.removeConfig(String(aiSection.aiCfg.id));
-                                        }
-                                    }
-                                }
-                            }
-
                             Flow {
                                 width: parent.width
-                                spacing: Tokens.spaceXS
-
+                                spacing: Tokens.spaceS
                                 Repeater {
-                                    model: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.configs)
-                                        ? aiBridge.configs : []
+                                    model: setting.modelData[3]
                                     delegate: GlassChip {
-                                        required property var modelData
-                                        text: String(modelData.name || modelData.id || "配置")
-                                        selected: String(modelData.id || "") === String(aiSection.aiCfg.id || "")
-                                        onClicked: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.selectConfig(String(modelData.id || ""));
-                                        }
+                                        required property int index
+                                        required property string modelData
+                                        property string option: setting.modelData[4][index]
+                                        text: modelData
+                                        selected: root.bridge && root.bridge.classification[setting.modelData[0]] === option
+                                        onClicked: if (root.bridge) root.bridge.setClassification(setting.modelData[0], option)
                                     }
                                 }
                             }
                         }
-                    }
-
-                    // 2) 接口参数卡片
-                    Rectangle {
-                        width: parent.width
-                        height: aiFormCol.implicitHeight + Tokens.spaceL * 2
-                        radius: Tokens.radiusL
-                        color: Tokens.surface
-                        border.width: 1
-                        border.color: Tokens.separator
-
-                        Column {
-                            id: aiFormCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.spaceL
-                            spacing: Tokens.spaceM
-
-                            // 配置名称 + 服务商（双列）
-                            Row {
-                                width: parent.width
-                                spacing: Tokens.spaceM
-
-                                Column {
-                                    width: (parent.width - Tokens.spaceM) / 2
-                                    spacing: 4
-                                    Text {
-                                        text: "配置名称"
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontFootnote
-                                        color: Tokens.textSecondary
-                                    }
-                                    GlassTextField {
-                                        id: aiNameField
-                                        objectName: "aiNameField"
-                                        width: parent.width
-                                        placeholder: "例如：主力视觉模型"
-                                        text: String(aiSection.aiCfg.name || "")
-                                        onTextEdited: function (val) {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.setConfigName(val);
-                                        }
-                                    }
-                                }
-
-                                Column {
-                                    width: (parent.width - Tokens.spaceM) / 2
-                                    spacing: 4
-                                    Text {
-                                        text: "服务商"
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontFootnote
-                                        color: Tokens.textSecondary
-                                    }
-                                    GlassTextField {
-                                        id: aiProviderField
-                                        objectName: "aiProviderField"
-                                        width: parent.width
-                                        placeholder: "OpenAI 兼容 / DeepSeek / 通义千问…"
-                                        text: String(aiSection.aiCfg.provider || "")
-                                        onTextEdited: function (val) {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.setProvider(val);
-                                        }
-                                    }
+                        Item {
+                            anchors.right: parent.right; anchors.rightMargin: 24
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                            width: 44; height: 34
+                            visible: parent.width > 390 && ["stack","folder"].includes(setting.modelData[0])
+                            readonly property bool folder: setting.modelData[0] === "folder"
+                            readonly property var options: root.bridge ? root.bridge.classification : ({})
+                            Repeater {
+                                model: parent.folder ? 1 : 3
+                                delegate: Rectangle {
+                                    required property int index
+                                    width: 38; height: 26; x: index * 2; y: index * 4
+                                    rotation: parent.folder || parent.options.stack === "aligned" ? 0 : (index-2)*6
+                                    radius: 4; border.color: Tokens.surface
+                                    color: parent.folder && parent.options.folder === "windows" ? "#ffc34b" : Tokens.accent
                                 }
                             }
-
-                            // API Base URL
-                            Column {
-                                width: parent.width
-                                spacing: 4
-                                Text {
-                                    text: "API Base URL"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontFootnote
-                                    color: Tokens.textSecondary
-                                }
-                                GlassTextField {
-                                    id: aiBaseUrlField
-                                    objectName: "aiBaseUrlField"
-                                    width: parent.width
-                                    placeholder: "https://api.openai.com/v1"
-                                    text: String(aiSection.aiCfg.baseUrl || "")
-                                    onTextEdited: function (val) {
-                                        if (typeof aiBridge !== "undefined" && aiBridge)
-                                            aiBridge.setBaseUrl(val);
-                                    }
-                                }
-                            }
-
-                            // API Key + 显示/隐藏
-                            Column {
-                                width: parent.width
-                                spacing: 4
-                                Text {
-                                    text: "API Key"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontFootnote
-                                    color: Tokens.textSecondary
-                                }
-                                Row {
-                                    width: parent.width
-                                    spacing: Tokens.spaceS
-                                    GlassTextField {
-                                        id: aiApiKeyField
-                                        objectName: "aiApiKeyField"
-                                        width: parent.width - 76 - Tokens.spaceS
-                                        placeholder: "sk-..."
-                                        password: !root.aiShowKey
-                                        text: String(aiSection.aiCfg.apiKey || "")
-                                        onTextEdited: function (val) {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.setApiKey(val);
-                                        }
-                                    }
-                                    GlassButton {
-                                        width: 76
-                                        height: aiApiKeyField.height
-                                        text: root.aiShowKey ? "隐藏" : "显示"
-                                        fontSize: Tokens.fontCaption
-                                        horizontalPadding: 8
-                                        verticalPadding: 0
-                                        onClicked: root.aiShowKey = !root.aiShowKey
-                                    }
-                                }
-                            }
-
-                            // 模型名称 + 一键拉取可用模型
-                            Column {
-                                width: parent.width
-                                spacing: 6
-                                Text {
-                                    text: "视觉模型名称"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontFootnote
-                                    color: Tokens.textSecondary
-                                }
-                                Row {
-                                    width: parent.width
-                                    spacing: Tokens.spaceS
-                                    GlassTextField {
-                                        id: aiModelField
-                                        objectName: "aiModelField"
-                                        width: parent.width - 96 - Tokens.spaceS
-                                        placeholder: "例如：gpt-4o-mini / qwen-vl-max / gemini-2.5-flash"
-                                        text: String(aiSection.aiCfg.model || "")
-                                        onTextEdited: function (val) {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.setModel(val);
-                                        }
-                                    }
-                                    GlassButton {
-                                        id: aiFetchModelsBtn
-                                        objectName: "aiFetchModelsBtn"
-                                        width: 96
-                                        height: aiModelField.height
-                                        text: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.fetchingModels)
-                                            ? "拉取中…" : "拉取模型"
-                                        enabled: !(typeof aiBridge !== "undefined" && aiBridge && aiBridge.fetchingModels)
-                                        fontSize: Tokens.fontCaption
-                                        horizontalPadding: 8
-                                        verticalPadding: 0
-                                        onClicked: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.fetchModels();
-                                        }
-                                    }
-                                }
-                                Flow {
-                                    width: parent.width
-                                    spacing: Tokens.spaceXS
-                                    visible: typeof aiBridge !== "undefined" && aiBridge
-                                             && aiBridge.availableModels && aiBridge.availableModels.length > 0
-                                    Repeater {
-                                        model: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.availableModels)
-                                            ? aiBridge.availableModels.slice(0, 16) : []
-                                        delegate: GlassChip {
-                                            required property var modelData
-                                            text: String(modelData)
-                                            selected: String(aiSection.aiCfg.model || "").trim() === String(modelData)
-                                            onClicked: {
-                                                if (typeof aiBridge !== "undefined" && aiBridge)
-                                                    aiBridge.setModel(String(modelData));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 审片并发数（1 = 逐张顺序，2~8 = 并发审片；本地预处理另按 CPU 核数并发）
-                            Column {
-                                width: parent.width
-                                spacing: Tokens.spaceXS
-                                Text {
-                                    text: "审片方式与并发数（本地分析自动多线程）"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontCaption
-                                    color: Tokens.textSecondary
-                                }
-                                Row {
-                                    spacing: Tokens.spaceXS
-                                    Repeater {
-                                        model: [
-                                            { v: 1, label: "1 张（逐张顺序）" },
-                                            { v: 2, label: "2 并发" },
-                                            { v: 4, label: "4 并发（推荐）" },
-                                            { v: 8, label: "8 并发" }
-                                        ]
-                                        delegate: GlassChip {
-                                            required property var modelData
-                                            text: modelData.label
-                                            selected: (typeof aiBridge !== "undefined" && aiBridge)
-                                                      ? Number(aiBridge.concurrency) === modelData.v
-                                                      : modelData.v === 2
-                                            onClicked: {
-                                                if (typeof aiBridge !== "undefined" && aiBridge)
-                                                    aiBridge.setConcurrency(modelData.v);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 测试连接 + 状态提示
-                            Row {
-                                width: parent.width
-                                spacing: Tokens.spaceM
-
-                                GlassButton {
-                                    id: aiTestBtn
-                                    objectName: "aiTestBtn"
-                                    primary: true
-                                    text: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.testing)
-                                        ? "测试中…" : "测试连接"
-                                    enabled: !(typeof aiBridge !== "undefined" && aiBridge && aiBridge.testing)
-                                    height: 32
-                                    horizontalPadding: 16
-                                    verticalPadding: 0
-                                    onClicked: {
-                                        if (typeof aiBridge !== "undefined" && aiBridge)
-                                            aiBridge.testConnection();
-                                    }
-                                }
-
-                                Text {
-                                    width: Math.max(80, parent.width - aiTestBtn.width - Tokens.spaceM)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                    text: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.message)
-                                        ? String(aiBridge.message)
-                                        : "填写 API Key 与模型名后即可在照片工作区一键开启 AI 审片"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontFootnote
-                                    color: Tokens.textSecondary
-                                }
-                            }
-                        }
-                    }
-
-                    // 3) 审片系统提示词（折叠卡片）
-                    Rectangle {
-                        width: parent.width
-                        height: aiPromptCol.implicitHeight + Tokens.spaceL * 2
-                        radius: Tokens.radiusL
-                        color: Tokens.surface
-                        border.width: 1
-                        border.color: Tokens.separator
-
-                        Column {
-                            id: aiPromptCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.spaceL
-                            spacing: Tokens.spaceS
-
-                            Item {
-                                width: parent.width
-                                height: 30
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "审片系统提示词"
-                                    font.family: Tokens.fontFamily
-                                    font.pixelSize: Tokens.fontCallout
-                                    font.weight: Font.DemiBold
-                                    color: Tokens.textPrimary
-                                }
-
-                                Row {
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: Tokens.spaceXS
-
-                                    GlassButton {
-                                        text: root.aiShowPrompt ? "收起" : "展开编辑"
-                                        fontSize: Tokens.fontCaption
-                                        height: 28
-                                        horizontalPadding: 10
-                                        verticalPadding: 0
-                                        onClicked: root.aiShowPrompt = !root.aiShowPrompt
-                                    }
-
-                                    GlassButton {
-                                        text: "恢复默认"
-                                        fontSize: Tokens.fontCaption
-                                        height: 28
-                                        horizontalPadding: 10
-                                        verticalPadding: 0
-                                        visible: root.aiShowPrompt
-                                        onClicked: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.resetSystemPrompt();
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                width: parent.width
-                                visible: !root.aiShowPrompt
-                                text: "默认内置专业摄影师审片规则（区分值得收藏 / 值得保留 / 建议删除），展开后可按需微调。"
-                                wrapMode: Text.WordWrap
-                                font.family: Tokens.fontFamily
-                                font.pixelSize: Tokens.fontFootnote
-                                color: Tokens.textSecondary
-                            }
-
-                            Rectangle {
-                                width: parent.width
-                                height: 150
-                                visible: root.aiShowPrompt
-                                radius: Tokens.radiusS
-                                color: Tokens.surfaceSunken
-                                border.width: 1
-                                border.color: Tokens.separator
-
-                                Flickable {
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    contentWidth: width
-                                    contentHeight: promptEdit.implicitHeight
-                                    clip: true
-
-                                    TextArea {
-                                        id: promptEdit
-                                        width: parent.width
-                                        wrapMode: TextEdit.Wrap
-                                        text: String(aiSection.aiCfg.systemPrompt || "")
-                                        font.family: Tokens.fontFamily
-                                        font.pixelSize: Tokens.fontFootnote
-                                        color: Tokens.textPrimary
-                                        background: null
-                                        onTextEdited: {
-                                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                                aiBridge.setSystemPrompt(text);
-                                        }
-                                    }
-                                }
+                            Grid {
+                                anchors.centerIn: parent; columns: 3; spacing: 1
+                                visible: parent.folder && parent.options.folder === "tiles"
+                                Repeater { model: 9; Rectangle { width: 7; height: 4; radius: 1; color: "white" } }
                             }
                         }
                     }

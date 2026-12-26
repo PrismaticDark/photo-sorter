@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Window
 import glass
+import "Grouping.js" as Grouping
 
 /*
  * WorkspaceView —— 资源管理器式照片工作区。
@@ -91,8 +92,340 @@ Item {
     signal sequenceRequested(var ids, bool compare)
     signal reviewRequested()
     property int markFilter: 0
-    property bool groupOpen: false
-    readonly property var inspector: viewerBridge.inspector
+    readonly property var classifier: viewerBridge.classification
+    readonly property var options: settingsBridge ? settingsBridge.classification : ({})
+    readonly property bool virtual: options.storage === "virtual"
+    property var groups: []
+    property var membership: ({})
+    property var byKey: ({})
+    property var rawItems: []
+    property var fronts: ({})
+    property bool after: false
+    property bool gatherPending: false
+    property int expanded: 0
+    property int inside: 0
+    property bool floating: false
+    property int menuId: 0
+    property real returnY: 0
+    property real pendingY: -1
+    property var returnSelection: []
+    property int anchorAfterSwitch: 0
+    // AI 识别前 / 识别后切换：交叉淡化 + 轻微缩放落定（切换中点换模型并对齐锚点）
+    property real switchOpacity: 1
+    property real switchScale: 1
+    property bool switchFading: false
+    property bool switchPendingApply: false
+    property int revealId: 0
+    property real unfold: 1
+    property real revealX: 0
+    property real revealY: 0
+    function revealGroup(entry) {
+        if (viewMode || options.animation === "off") return
+        let cell = grid.itemAtIndex(folderShownCount + entry.itemIndex)
+        if (!cell) return
+        let origin = cell.mapToItem(root, 0, 0)
+        revealX = origin.x
+        revealY = origin.y
+        revealId = entry.mediaId
+        unfold = 0
+        revealAnim.restart()
+    }
+    NumberAnimation {
+        id: revealAnim
+        target: root; property: "unfold"; to: 1
+        duration: root.options.animation === "fast" ? 170 : 305
+        easing.type: Easing.OutCubic
+    }
+    NumberAnimation {
+        id: foldAnim
+        target: root; property: "unfold"; to: 0
+        duration: root.options.animation === "fast" ? 125 : 215
+        easing.type: Easing.InOutCubic
+        onFinished: Grouping.leave(true)
+    }
+    function cancelReveal() {
+        foldAnim.stop()
+        revealAnim.stop()
+        revealId = 0
+        unfold = 1
+    }
+    property int dragTarget: -1
+    property int dragPhoto: 0
+    property var archivePlan: ({})
+    property bool canRestore: false
+    property string pendingMark: ""
+    property var markTargets: []
+    signal groupRequested(int mid, var members, bool compare)
+
+    function feedback(msg) {
+        markFeedback.text = msg
+        feedbackTimer.restart()
+    }
+    function stopMotion() {
+        motion.cancel()
+        gatherPending = false
+        abortSwitch()
+        rebuild(true)
+    }
+    function changeView(value) {
+        value = !!value
+        // 点击「AI 识别后」且当前目录没有识别记录/分组结果时，自动开启本地 AI 识别。
+        // 识别已在进行时忽略本次点击（旁边按钮已有进度与取消），完成后由 onChanged("auto") 自动切到识别后。
+        if (value && virtual && root.groups.length === 0) {
+            if (classifier && classifier.progress >= 0)
+                return
+            if (classifier && !classifier.hasRecord) {
+                startLocalRecognize()
+                return
+            }
+        }
+        // 重复点击当前已激活的分段不重建、不跳动；正在聚拢且目标相同时也让聚拢继续播完。
+        let effectiveAfter = viewSwitchAnim.running ? viewSwitchAnim.targetAfter : after
+        if (effectiveAfter === value && !inside && !expanded)
+            return
+        // 同一次交叉淡化还没换模型时，重复点同一目标不重启淡入淡出。
+        if (viewSwitchAnim.running && viewSwitchAnim.targetAfter === value && switchPendingApply)
+            return
+        if (viewSwitchAnim.running)
+            viewSwitchAnim.stop()
+        if (!onScreen || options.animation === "off") {
+            switchFading = false
+            switchOpacity = 1
+            switchScale = 1
+            switchPendingApply = false
+            applySwitchView(value)
+            return
+        }
+        viewSwitchAnim.targetAfter = value
+        switchFading = true
+        switchPendingApply = true
+        viewSwitchAnim.restart()
+    }
+    function abortSwitch() {
+        if (viewSwitchAnim.running)
+            viewSwitchAnim.stop()
+        switchFading = false
+        switchOpacity = 1
+        switchScale = 1
+        if (switchPendingApply) {
+            switchPendingApply = false
+            applySwitchView(viewSwitchAnim.targetAfter)
+        }
+    }
+    // 在完全不透明度过渡（或立即切换）的瞬间执行：换 after、重建模型、把锚点照片放回原来的屏幕位置。
+    function applySwitchView(value) {
+        let view = viewMode ? listView : grid
+        let keepY = view.contentY
+        let index = view.indexAt(4, keepY + 5)
+        let entry = (index >= 0 && index < displayItems.length) ? displayItems[index] : null
+        let anchorId = (entry && !entry.isFolder) ? entry.mediaId : 0
+        let offsetY = 5
+        if (entry) {
+            let it = view.itemAtIndex(index)
+            offsetY = it ? (it.y - keepY) : 5
+        }
+        if (motion.active) {
+            motion.cancel()
+            gatherPending = false
+        }
+        let wasInside = !!(inside || expanded)
+        if (wasInside) {
+            Grouping.leave(true)
+        }
+        // 统一在这里一次性控制位置，禁用 doRebuild 自带的延迟 restoreScroll，避免事后覆盖锚点位置
+        pendingY = -1
+        anchorAfterSwitch = 0
+        after = value
+        rebuildTimer.stop()
+        rebuildPending = false
+        rebuildKeepScroll = false
+        doRebuild()
+        view.forceLayout()
+        let targetY = -1
+        if (wasInside) {
+            targetY = returnY
+        } else if (anchorId) {
+            let items = root.displayItems
+            let idx = -1
+            for (let i = 0; i < items.length; ++i) {
+                let m = items[i]
+                if (m.mediaId === anchorId || (m.stack && m.stack.ids.indexOf(anchorId) >= 0)) { idx = i; break }
+            }
+            if (idx >= 0) {
+                let it = view.itemAtIndex(idx)
+                let itemTop = it ? it.y
+                    : (root.viewMode ? idx * 52
+                       : Math.floor(idx / Math.max(1, Math.floor(view.width / view.cellWidth))) * view.cellHeight)
+                targetY = itemTop - offsetY
+            }
+        }
+        if (targetY < 0)
+            targetY = keepY
+        let maxY = Math.max(0, view.contentHeight - view.height)
+        view.contentY = Math.max(0, Math.min(maxY, targetY))
+        view.reportViewport()
+    }
+    SequentialAnimation {
+        id: viewSwitchAnim
+        property bool targetAfter: false
+        ParallelAnimation {
+            NumberAnimation {
+                target: root; property: "switchOpacity"
+                to: 0
+                duration: root.options.animation === "fast" ? 85 : 115
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root; property: "switchScale"
+                to: 0.986
+                duration: root.options.animation === "fast" ? 85 : 115
+                easing.type: Easing.OutCubic
+            }
+        }
+        ScriptAction {
+            script: {
+                root.switchPendingApply = false
+                root.applySwitchView(viewSwitchAnim.targetAfter)
+                root.switchScale = 1.012
+            }
+        }
+        ParallelAnimation {
+            NumberAnimation {
+                target: root; property: "switchOpacity"
+                to: 1
+                duration: root.options.animation === "fast" ? 135 : 195
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root; property: "switchScale"
+                to: 1
+                duration: root.options.animation === "fast" ? 150 : 215
+                easing.type: Easing.OutCubic
+            }
+        }
+        onFinished: {
+            root.switchFading = false
+            root.switchOpacity = 1
+            root.switchScale = 1
+        }
+    }
+    function recognize() {
+        if (motion.active) { stopMotion(); return }
+        if (classifier.progress >= 0) { classifier.cancel(); return }
+        if (searchText || markFilter) { feedback("请先清除搜索和筛选，再识别整个目录"); return }
+        classifier.recognize(rawItems.map(m => m.mediaId), !virtual)
+    }
+    // 专为点击「AI 识别后」自动触发：只启动本地识别（不移动文件），不复用 recognize() 的取消开关逻辑。
+    function startLocalRecognize() {
+        if (!classifier || !classifier.ready || classifier.progress >= 0)
+            return false
+        if (searchText || markFilter) {
+            feedback("请先清除搜索和筛选，再识别整个目录")
+            return false
+        }
+        let ids = rawItems.map(m => m.mediaId)
+        if (ids.length < 2) {
+            feedback("至少需要两张照片才能进行本地识别")
+            return false
+        }
+        abortSwitch()
+        if (motion.active) {
+            motion.cancel()
+            gatherPending = false
+        }
+        // 第二个参数 false = 仅生成本地虚拟分组记录，不移动原图文件
+        classifier.recognize(ids, false)
+        return true
+    }
+    function editGroup(action, ids) {
+        if (motion.active || classifier.progress >= 0) return
+        groupMenu.close()
+        classifier.edit(action, ids)
+    }
+    function cyclePhoto(index, direction) {
+        return Grouping.flip(index, direction)
+    }
+    function openMember(entry) {
+        let group = membership[entry.mediaId]
+        if (after && group && (inside || membership[expanded] === group || entry.stack))
+            groupRequested(entry.mediaId, group.ids, false)
+        else photoActivated(entry.mediaId)
+    }
+    onVirtualChanged: {
+        if (!classifier) return
+        classifier.cancel()
+        if (inside || expanded) Grouping.leave(true)
+        changeView(virtual && groups.length > 0)
+    }
+    onViewModeChanged: {
+        if (motion.active) stopMotion()
+        abortSwitch()
+    }
+    onOptionsChanged: if (options.animation === "off") {
+        if (motion.active) stopMotion()
+        abortSwitch()
+    }
+    ListModel { id: gridRows }
+    GatherMotion {
+        id: motion
+        workspace: root
+        grid: gridViewRef
+        rows: gridRows
+        onSettled: root.rebuild(true)
+    }
+    readonly property var gridViewRef: grid
+    readonly property bool gathering: motion.active
+    Connections {
+        target: root.classifier
+        function onMessage(text) { root.feedback(text) }
+        function onChanged(action) {
+            if (root.switchFading || viewSwitchAnim.running) {
+                viewSwitchAnim.stop()
+                root.switchFading = false
+                root.switchPendingApply = false
+                root.switchOpacity = 1
+                root.switchScale = 1
+            }
+            motion.cancel()
+            root.gatherPending = false
+            root.groups = JSON.parse(root.classifier.snapshot)
+            if (action === "reset") {
+                root.cancelReveal()
+                root.inside = root.expanded = 0
+                root.floating = false
+                root.fronts = {}
+                root.pendingY = -1
+                root.anchorAfterSwitch = 0
+                root.after = false
+                groupMenu.close()
+                scopeMenu.close()
+                archiveDialog.cancel()
+                largeDialog.cancel()
+                clearDialog.cancel()
+                undoDialog.cancel()
+            } else {
+                if (action === "cover" || action === "undo" || action === "clear" || action === "auto")
+                    root.fronts = {}
+                root.after = root.virtual && root.groups.length > 0
+                if (action === "auto") {
+                    root.gatherPending = root.onScreen && !root.viewMode && root.after &&
+                        root.options.animation !== "off" && !root.searchText && !root.markFilter
+                    if (!root.groups.length) root.feedback("未找到可聚合的照片")
+                }
+            }
+            root.rebuild(action !== "reset")
+        }
+        function onArchiveReady(groups) {
+            if (!groups.length) { root.feedback("未找到可归档的照片"); return }
+            root.archivePlan = aiBridge.prepareLocalArchive(groups)
+            if (root.archivePlan.count) archiveDialog.visible = true
+            else root.feedback("无法核对归档文件，请刷新目录")
+        }
+    }
+    Connections {
+        target: aiBridge
+        function onRejectLogChanged() { root.canRestore = aiBridge.canUndoArchive() }
+    }
     function browseIds() {
         return root.items.map(function(i) { return Number(i.mediaId); });
     }
@@ -104,34 +437,8 @@ Item {
     signal openSettingsRequested(string sectionId)
     signal statusMessage(string text)
 
-    // ------------------------------------------------------------ 统一 AI 审片状态
-    property bool aiBarOpen: false
-    property string aiFilter: "all"
-    property bool aiPreferRecycle: false
-    property int aiCatIndex: 0
-    // 待归档的相近组 id（点分组卡片 / 「全部归档」时填入）
-    property var aiArchiveIds: []
-    readonly property bool aiRunning: (typeof aiBridge !== "undefined" && aiBridge)
-        ? Boolean(aiBridge.running) : false
-    readonly property var folderAiStats: {
-        var _v = root.aiVersion;
-        if (typeof aiBridge !== "undefined" && aiBridge && root.currentPath !== "")
-            return aiBridge.statsForFolder(root.currentPath);
-        return ({ blue: 0, green: 0, red: 0, total: 0, local: 0, burst: 0, vlm: 0 });
-    }
-    // 云端 AI 默认关闭：关闭时「开始审片」只做本地判查
-    readonly property bool aiCloudEnabled: (typeof aiBridge !== "undefined" && aiBridge)
-        ? Boolean(aiBridge.cloudEnabled) : false
-    // 相近照片分组（本地筛查 / 云端预处理后由桥接层给出）
-    readonly property var aiSimilarGroups: (typeof aiBridge !== "undefined" && aiBridge)
-        ? (aiBridge.similarGroups || []) : []
-    readonly property bool aiBarVisible: root.aiBarOpen || root.aiRunning
-        || Number(root.folderAiStats.total || 0) > 0
-        || root.aiSimilarGroups.length > 0
-
-    onAiFilterChanged: {
-        root.rebuild();
-    }
+    // 注：云端 AI 审片（AI 复查）界面已临时下线，相关状态 / 入口 / 控制条均已移除；
+    // 后端 ai_bridge.py 等逻辑保持原样，后续恢复时从 git 历史取回本文件的旧版即可。
 
     // ------------------------------------------------------------ 尺寸
     readonly property int toolbarH: 52
@@ -245,6 +552,8 @@ Item {
 
     onOnScreenChanged: {
         if (!root.onScreen) {
+            if (motion.active || gatherPending) stopMotion()
+            else abortSwitch()
             if (root.media) root.media.setScrolling(false);
             return;
         }
@@ -260,6 +569,9 @@ Item {
 
     function doRebuild() {
         rebuildPending = false;
+        if (motion.active) motion.cancel()
+        const animate = gatherPending && onScreen && virtual && after && !viewMode
+        gatherPending = false
         var keepScroll = root.rebuildKeepScroll;
         root.rebuildKeepScroll = false;
         // 重新给 model 赋新数组会让 GridView / ListView 回到顶部，先把滚动位置记下来
@@ -278,10 +590,6 @@ Item {
                 continue;
             if (q !== "" && String(m.name || "").toLowerCase().indexOf(q) < 0)
                 continue;
-            if (root.aiFilter !== "all") {
-                if (root.aiLevelFor(String(m.path || "")) !== root.aiFilter)
-                    continue;
-            }
             if (root.markFilter === 1 && m.markState) continue;
             if (root.markFilter === 2 && m.markState !== "pending") continue;
             list.push(m);
@@ -308,14 +616,13 @@ Item {
         } else {
             list.sort(compareItems);
         }
-        root.items = list;
+
         root.subfolders = canvas ? canvas.subfolders(root.currentPath) : [];
         // 统一展示序列：文件夹也做成和图片同款的卡片（文件夹在前）。
-        // AI 等级筛选时只展示对应等级的照片，不混入文件夹。
         var display = [];
         var sub = root.subfolders || [];
         var folderCount = 0;
-        if (root.aiFilter === "all" && root.markFilter === 0) {
+        if (root.markFilter === 0) {
             var folders = [];
             for (var fi = 0; fi < sub.length; ++fi) {
                 var f = sub[fi];
@@ -363,33 +670,31 @@ Item {
                 });
             }
         }
-        root.folderShownCount = folderCount;
-        for (var ii = 0; ii < list.length; ++ii) {
-            list[ii].itemIndex = ii;
-            display.push(list[ii]);
-        }
-        // 筛选、后台重排或重新扫描后，操作范围只包含仍然可见的照片。
-        if (root.selectionCount || root.anchorMediaId) {
-            var kept = [];
-            var anchorVisible = false;
-            for (var item of list) {
-                if (root.selected[item.mediaId]) kept.push(item.mediaId);
-                if (root.anchorMediaId === item.mediaId) anchorVisible = true;
-            }
-            if (!anchorVisible) root.anchorMediaId = 0;
-            if (kept.length !== root.selectionCount) root.setSelectionFromObjects(kept);
-        }
+        Grouping.project(list, display, animate)
+        display = root.displayItems
         if (root.focusedFolder && !display.some(function(entry) {
             return entry.isFolder && entry.path === root.focusedFolder;
         })) root.focusedFolder = "";
-        root.displayItems = display;
+
         // 标记映射随列表内容一起刷新（稀疏，未标记时为空字典，几乎零成本）
         if (root.media && root.media.markMap)
             root.markMap = root.media.markMap();
         root.crumbs = computeCrumbs();
         // 列表换了一批内容：立刻把新的视口范围告诉后台，缩略图按新顺序调度
         viewportTimer.restart();
-        if (keepScroll && savedY > 0) {
+        if (animate) {
+            grid.forceLayout()
+            motion.start(JSON.parse(root.classifier.snapshot))
+        } else if (pendingY >= 0) {
+            let y = pendingY
+            pendingY = -1
+            Qt.callLater(() => root.restoreScroll(y))
+        } else if (anchorAfterSwitch) {
+            let id = anchorAfterSwitch
+            anchorAfterSwitch = 0
+            let index = display.findIndex(m => m.mediaId === id || (m.stack && m.stack.ids.indexOf(id) >= 0))
+            if (index >= 0) (root.viewMode ? listView : grid).positionViewAtIndex(index, GridView.Beginning)
+        } else if (keepScroll && savedY > 0) {
             restoreScroll(savedY);
             Qt.callLater(function () { root.restoreScroll(savedY); });
         }
@@ -654,7 +959,15 @@ Item {
     }
 
     function batchMark(state) {
-        var ids = root.selectedIds();
+        if (motion.active) return
+        let ids = Grouping.range(root.selectedIds(), root.options.scope)
+        if (ids === null) {
+            pendingMark = state
+            markTargets = root.selectedIds()
+            scopeMenu.open()
+        } else applyMark(state, ids)
+    }
+    function applyMark(state, ids) {
         if (!ids.length || root.media.loading || !viewerBridge.markWorkspace(ids, state)) return;
         markFeedback.text = state ? ("已标记为“" + root.markLabel(state) + "” · " + ids.length + " 项")
                                   : ("已取消标记 · " + ids.length + " 项");
@@ -738,110 +1051,6 @@ Item {
         }
     }
 
-    // ------------------------------------------------------------ AI 审片等级
-    // results 变化时递增 aiVersion，让单元格重新求值等级边框（避免整表重绑）。
-    property int aiVersion: 0
-
-    function _normAiKey(path) {
-        return String(path || "").replace(/\\/g, "/").toLowerCase();
-    }
-
-    function aiLevelFor(path) {
-        if (typeof aiBridge === "undefined" || !aiBridge || !path)
-            return "";
-        // 走单张查询槽：旧写法每次都把整张 results 表搬到 JS 再查一个键，
-        // 每个格子、每次结果更新都要搬一遍（几百条），滚动时非常吃 CPU。
-        return String(aiBridge.aiLevelOf(String(path)) || "");
-    }
-
-    function aiReasonFor(path) {
-        if (typeof aiBridge === "undefined" || !aiBridge || !path)
-            return "";
-        return String(aiBridge.aiReasonOf(String(path)) || "");
-    }
-
-    function aiLevelColor(level) {
-        if (level === "blue") return "#3B82F6";
-        if (level === "green") return "#22C55E";
-        if (level === "red") return "#EF4444";
-        return "transparent";
-    }
-
-    function aiLevelLabel(level) {
-        if (level === "blue") return "AI 收藏";
-        if (level === "green") return "AI 保留";
-        if (level === "red") return "AI 建议删";
-        return "";
-    }
-
-    function startUnifiedAiReview() {
-        if (typeof aiBridge === "undefined" || !aiBridge)
-            return;
-        root.aiBarOpen = true;
-        var ids = root.selectedIds();
-        if (!root.media || root.media.loading) return;
-        if (ids.length > 0) {
-            var paths = [];
-            for (var i = 0; i < ids.length; ++i) {
-                var p = root.media.pathOfMediaId(ids[i]);
-                if (p && p !== "") paths.push(p);
-            }
-            if (paths.length === ids.length) aiBridge.startReview(paths);
-            else App.hint("所选照片已变化，请重新选择");
-            return;
-        }
-        if (root.currentPath !== "")
-            aiBridge.startReviewFolder(root.currentPath);
-    }
-
-    function askArchiveGroup(ids, folderName, count) {
-        root.aiArchiveIds = ids || [];
-        var flatten = (typeof aiBridge !== "undefined" && aiBridge)
-                      ? Boolean(aiBridge.similarFlatten) : false;
-        var where = flatten ? "「相似照片」一个文件夹（全部摊平）"
-                            : "「相似照片」下的各组子文件夹";
-        if (Number(count) < 0) {
-            var total = 0;
-            for (var i = 0; i < root.aiArchiveIds.length; ++i) {
-                var g = root.aiSimilarGroups[i];
-                if (g) total += Number(g.count || 0);
-            }
-            aiArchiveDialog.message = "将把 " + root.aiArchiveIds.length + " 组（共 " + total
-                + " 张）相近照片移动到" + where + "。\n归档后可用「撤回上一步」还原，确定继续吗？";
-        } else {
-            aiArchiveDialog.message = "将把 " + Number(count) + " 张相近照片移动到"
-                + (flatten ? "「相似照片」文件夹" : "「相似照片/" + String(folderName || "相近照片") + "」文件夹")
-                + "。\n归档后可用「撤回上一步」还原，确定继续吗？";
-        }
-        aiArchiveDialog.visible = true;
-    }
-
-    function activeAiCategory() {
-        var cats = (typeof settingsBridge !== "undefined" && settingsBridge && settingsBridge.categoryList)
-            ? settingsBridge.categoryList : [];
-        if (!cats || cats.length === 0)
-            return ({ id: "cat1", name: "精选" });
-        var idx = root.aiCatIndex % cats.length;
-        return cats[idx];
-    }
-
-    Connections {
-        target: (typeof aiBridge !== "undefined") ? aiBridge : null
-        function onResultsChanged() {
-            root.aiVersion += 1;
-            if (root.aiFilter !== "all")
-                root.rebuild();
-        }
-        function onResultReady(path, level, reason) {
-            root.aiVersion += 1;
-            if (root.aiFilter !== "all")
-                root.rebuild();
-        }
-        function onStatsChanged() {
-            root.aiVersion += 1;
-        }
-    }
-
     // ------------------------------------------------------------ 框选
     readonly property real cellW: root.cellSize
     // 底部信息条要放两行（文件名 + 分辨率·大小），所以比单行高 14
@@ -858,7 +1067,7 @@ Item {
             if (root.sortMode === 0) return;
             // 按大小、时间或时长排序时，异步读到的值也会改变排列。
             // 按住鼠标期间保持卡片位置不动。
-            if (bandArea.pressed || listView.moving) restart();
+            if (motion.active || bandArea.pressed || listView.moving) restart();
             else root.rebuild(true);
         }
     }
@@ -1067,9 +1276,8 @@ Item {
             var prev = String(root.currentPath || "");
             var next = String(root.media.folderPath || "");
             root.currentPath = next;
-            root.groupOpen = false;
+            root.canRestore = aiBridge.canUndoArchive()
             if (next !== prev) {
-                root.aiFilter = "all";
                 searchInput.text = "";
             }
             root.clearSelection();
@@ -1220,58 +1428,13 @@ Item {
             }
         }
 
-        // 右侧：AI 审片 / 搜索 / 排序 / 视图 / 尺寸 / 设置
+        // 右侧：搜索 / 排序 / 视图 / 尺寸 / 设置
         Row {
             id: rightTools
             anchors.right: parent.right
             anchors.rightMargin: Tokens.spaceL
             anchors.verticalCenter: parent.verticalCenter
             spacing: Tokens.spaceS
-
-            // AI 审片融合入口（展开/收起工具栏下方的统一 AI 审片条）
-            Rectangle {
-                id: aiToggleBtn
-                objectName: "aiToggleBtn"
-                width: aiToggleRow.implicitWidth + 20
-                height: 28
-                radius: Tokens.radius5
-                color: root.aiBarVisible ? Tokens.accentSoft : (aiToggleHover.hovered ? Tokens.fillHover : Tokens.fill)
-                border.width: 1
-                border.color: root.aiBarVisible ? Tokens.accent : Tokens.separator
-                Behavior on color { ColorAnimation { duration: Tokens.durFast } }
-                Behavior on border.color { ColorAnimation { duration: Tokens.durFast } }
-
-                Row {
-                    id: aiToggleRow
-                    anchors.centerIn: parent
-                    spacing: 5
-                    Rectangle {
-                        width: 7
-                        height: 7
-                        radius: 4
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: root.aiRunning ? "#22C55E"
-                               : (Number(root.folderAiStats.total || 0) > 0 ? Tokens.accent : Tokens.textTertiary)
-                    }
-                    Text {
-                        text: root.aiRunning ? "AI 审片中…"
-                              : (Number(root.folderAiStats.total || 0) > 0
-                                 ? ("AI 审片 · " + root.folderAiStats.total) : "AI 审片")
-                        font.family: Tokens.fontFamily
-                        font.pixelSize: Tokens.fontData
-                        font.weight: root.aiBarVisible ? Font.DemiBold : Font.Normal
-                        color: root.aiBarVisible ? Tokens.accent : Tokens.textPrimary
-                    }
-                }
-                HoverHandler { id: aiToggleHover }
-                TapHandler {
-                    id: aiToggleTap
-                    onTapped: root.aiBarOpen = !root.aiBarOpen
-                }
-                ToolTip.visible: aiToggleHover.hovered
-                ToolTip.text: "展开或收起 AI 审片控制条"
-                ToolTip.delay: 350
-            }
 
             // 搜索框：带放大镜图标 + 占位文字
             Rectangle {
@@ -1475,429 +1638,165 @@ Item {
                 id: toolbarSettingsBtn
                 objectName: "toolbarSettingsBtn"
                 icon: "settings"
-                tip: "打开设置（含 AI 审片配置）"
+                tip: "打开设置"
                 available: true
                 onClicked: root.openSettingsRequested("appearance")
             }
         }
     }
 
-    // ============================================================ 统一 AI 审片条（融合在主工作区内）
     Item {
-        id: aiBar
-        objectName: "unifiedAiBar"
+        id: groupBar
         anchors.top: toolbar.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: root.aiBarVisible ? (aiBarInner.implicitHeight + Tokens.spaceS * 2) : 0
-        visible: height > 1
-        clip: true
-
-        Behavior on height {
-            NumberAnimation { duration: Tokens.durFast; easing.type: Easing.OutCubic }
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            color: Tokens.surfaceAlt
+        anchors.left: parent.left; anchors.right: parent.right
+        anchors.margins: Tokens.spaceL; anchors.topMargin: 4
+        height: 38
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
             Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 1
-                color: Tokens.separator
-            }
-        }
-
-        Column {
-            id: aiBarInner
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: Tokens.spaceL
-            anchors.rightMargin: Tokens.spaceL
-            anchors.topMargin: Tokens.spaceS
-            spacing: Tokens.spaceXS
-
-            // 第一行：开始审片 / 运行进度 + 原地分级筛选 + AI 设置入口
-            Item {
-                width: parent.width
-                height: 30
-
-                Row {
-                    id: aiLeftRow
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Tokens.spaceS
-
-                    GlassButton {
-                        id: aiStartBtn
-                        objectName: "aiStartBtn"
-                        visible: !root.aiRunning
-                        primary: true
-                        height: 28
-                        fontSize: Tokens.fontCaption
-                        horizontalPadding: 12
-                        verticalPadding: 0
-                        text: root.aiCloudEnabled
-                              ? (root.selectionCount > 0
-                                 ? ("AI 审片 (已选 " + root.selectionCount + ")")
-                                 : "AI 审片本文件夹")
-                              : (root.selectionCount > 0
-                                 ? ("本地筛查 (已选 " + root.selectionCount + ")")
-                                 : "本地筛查本文件夹")
-                        onClicked: root.startUnifiedAiReview()
-                        HoverHandler { id: aiStartHover }
-                        ToolTip.visible: aiStartHover.hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: root.aiCloudEnabled
-                                      ? "会调用云端模型复审（可在设置里关闭）"
-                                      : "纯本地：直方图 / 清晰度 / 相近分组，不联网"
-                    }
-
-                    // 运行中控件
-                    Row {
-                        visible: root.aiRunning
-                        spacing: Tokens.spaceS
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        GlassProgress {
-                            width: 120
-                            anchors.verticalCenter: parent.verticalCenter
-                            value: (typeof aiBridge !== "undefined" && aiBridge) ? Number(aiBridge.progress || 0) : 0
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: (typeof aiBridge !== "undefined" && aiBridge)
-                                  ? ((aiBridge.phase === "prepare" ? "分析中 "
-                                      : (aiBridge.cloudEnabled ? "AI 复审 " : "本地定级 "))
-                                     + aiBridge.progressDone + "/" + aiBridge.progressTotal
-                                     + (aiBridge.currentPath ? (" · " + aiBridge.currentPath) : ""))
-                                  : "准备中…"
-                            font.family: Tokens.fontMono
-                            font.pixelSize: Tokens.fontMicro
-                            color: Tokens.textSecondary
-                        }
-                        GlassButton {
-                            height: 26
-                            fontSize: Tokens.fontMicro
-                            horizontalPadding: 8
-                            verticalPadding: 0
-                            text: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.paused) ? "继续" : "暂停"
-                            onClicked: {
-                                if (typeof aiBridge !== "undefined" && aiBridge) {
-                                    if (aiBridge.paused) aiBridge.resumeReview();
-                                    else aiBridge.pauseReview();
-                                }
-                            }
-                        }
-                        GlassButton {
-                            height: 26
-                            danger: true
-                            fontSize: Tokens.fontMicro
-                            horizontalPadding: 8
-                            verticalPadding: 0
-                            text: "取消"
-                            onClicked: {
-                                if (typeof aiBridge !== "undefined" && aiBridge)
-                                    aiBridge.cancelReview();
-                            }
-                        }
-                    }
-
-                    // 分隔线
-                    Rectangle {
-                        width: 1
-                        height: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: Tokens.separator
-                    }
-
-                    // 原地分级筛选（直接筛选同一个网格 / 列表）
-                    GlassChip {
-                        text: "全部"
-                        selected: root.aiFilter === "all"
-                        onClicked: root.aiFilter = "all"
-                    }
-                    GlassChip {
-                        text: "值得收藏 " + Number(root.folderAiStats.blue || 0)
-                        selected: root.aiFilter === "blue"
-                        onClicked: root.aiFilter = "blue"
-                    }
-                    GlassChip {
-                        text: "值得保留 " + Number(root.folderAiStats.green || 0)
-                        selected: root.aiFilter === "green"
-                        onClicked: root.aiFilter = "green"
-                    }
-                    GlassChip {
-                        text: "建议删除 " + Number(root.folderAiStats.red || 0)
-                        selected: root.aiFilter === "red"
-                        onClicked: root.aiFilter = "red"
-                    }
-
-                    // 筛选时文件夹不参与 AI 分级、会被隐藏，这里明确提示一下
-                    Text {
-                        visible: root.aiFilter !== "all"
-                                 && (root.subfolders ? root.subfolders.length : 0) > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "仅筛选图片，文件夹已隐藏"
-                        font.family: Tokens.fontFamily
-                        font.pixelSize: Tokens.fontMicro
-                        color: Tokens.textTertiary
-                    }
+                objectName: "aiViewSwitch"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.virtual
+                width: 176; height: 32; radius: 10
+                color: Tokens.fill
+                Rectangle {
+                    x: root.after ? 89 : 3; y: 3; width: 84; height: 26
+                    color: Tokens.surface; radius: 8; border.color: Tokens.separator
+                    Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 }
-
                 Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Tokens.spaceXS
-
-                    GlassButton {
-                        id: aiSettingsBtn
-                        objectName: "aiSettingsBtn"
-                        height: 26
-                        icon: "settings"
-                        iconSize: 13
-                        fontSize: Tokens.fontCaption
-                        horizontalPadding: 10
-                        verticalPadding: 0
-                        text: "AI 设置"
-                        onClicked: root.openSettingsRequested("ai")
-                    }
-                }
-            }
-
-            // 第二行：批量处置 + 状态提示（有结果或有消息/可撤回记录时展示）
-            Item {
-                width: parent.width
-                height: visible ? 28 : 0
-                visible: Number(root.folderAiStats.total || 0) > 0
-                         || ((typeof aiBridge !== "undefined" && aiBridge) && (aiBridge.rejectOpsCount > 0 || aiBridge.message !== ""))
-
-                Text {
-                    anchors.left: parent.left
-                    anchors.right: aiBatchRow.left
-                    anchors.rightMargin: Tokens.spaceM
-                    anchors.verticalCenter: parent.verticalCenter
-                    elide: Text.ElideRight
-                    font.family: Tokens.fontFamily
-                    font.pixelSize: Tokens.fontFootnote
-                    color: Tokens.textSecondary
-                    text: (typeof aiBridge !== "undefined" && aiBridge && aiBridge.message !== "")
-                          ? String(aiBridge.message)
-                          : ("本目录已审 " + Number(root.folderAiStats.total || 0) + " 张"
-                             + "（收藏 " + Number(root.folderAiStats.blue || 0)
-                             + " · 保留 " + Number(root.folderAiStats.green || 0)
-                             + " · 建议删 " + Number(root.folderAiStats.red || 0) + "）")
-                }
-
-                Row {
-                    id: aiBatchRow
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Tokens.spaceXS
-
-                    GlassButton {
-                        height: 24
-                        fontSize: Tokens.fontMicro
-                        horizontalPadding: 8
-                        verticalPadding: 0
-                        visible: Number(root.folderAiStats.blue || 0) > 0
-                        text: "标为收藏 → " + String(root.activeAiCategory().name || "精选")
-                        onClicked: {
-                            if (typeof aiBridge !== "undefined" && aiBridge) {
-                                var cat = root.activeAiCategory();
-                                aiBridge.confirmLevels(["blue"], String(cat.id || "cat1"));
-                                root.rebuild();
-                            }
-                        }
-                    }
-
-                    GlassCheck {
-                        id: aiRecycleCheck
-                        objectName: "aiRecycleCheck"
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: Number(root.folderAiStats.red || 0) > 0
-                        checked: root.aiPreferRecycle
-                        fontSize: Tokens.fontMicro
-                        text: "回收站"
-                        onToggled: root.aiPreferRecycle = checked
-                    }
-
-                    GlassButton {
-                        height: 24
-                        danger: true
-                        fontSize: Tokens.fontMicro
-                        horizontalPadding: 8
-                        verticalPadding: 0
-                        visible: Number(root.folderAiStats.red || 0) > 0
-                        text: "清理建议删除"
-                        onClicked: {
-                            // 会真的搬走 / 删掉文件，必须先确认：
-                            // 以前点一下就直接执行，误点一次照片就没了。
-                            if (typeof aiBridge === "undefined" || !aiBridge)
-                                return;
-                            aiRejectDialog.visible = true;
-                        }
-                    }
-
-                    GlassButton {
-                        height: 24
-                        fontSize: Tokens.fontMicro
-                        horizontalPadding: 8
-                        verticalPadding: 0
-                        visible: typeof aiBridge !== "undefined" && aiBridge && aiBridge.rejectOpsCount > 0
-                        text: "撤回上一步"
-                        onClicked: {
-                            if (typeof aiBridge !== "undefined" && aiBridge)
-                                aiBridge.undoReject();
-                        }
-                    }
-
-                    GlassButton {
-                        height: 24
-                        fontSize: Tokens.fontMicro
-                        horizontalPadding: 8
-                        verticalPadding: 0
-                        visible: Number(root.folderAiStats.total || 0) > 0
-                        text: "清空结果"
-                        onClicked: {
-                            if (typeof aiBridge !== "undefined" && aiBridge) {
-                                aiBridge.clearResults();
-                                root.aiFilter = "all";
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 第三行：相近照片分组（本地筛查后出现，可整组归档到一个文件夹）
-            Item {
-                width: parent.width
-                height: visible ? 34 : 0
-                visible: root.aiSimilarGroups.length > 0
-
-                Row {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Tokens.spaceS
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "相近照片 " + root.aiSimilarGroups.length + " 组"
-                        font.family: Tokens.fontFamily
-                        font.pixelSize: Tokens.fontFootnote
-                        color: Tokens.textSecondary
-                    }
-
                     Repeater {
-                        model: root.aiSimilarGroups.slice(0, 5)
+                        model: ["AI 识别前", "AI 识别后"]
                         delegate: Item {
-                            required property var modelData
-                            width: 118
-                            height: 30
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: Tokens.radius3
-                                color: sgHover.hovered ? Tokens.fillHover : Tokens.surface
-                                border.width: 1
-                                border.color: Tokens.separator
+                            required property int index
+                            required property string modelData
+                            width: 88; height: 32
+                            Text {
+                                anchors.centerIn: parent; text: parent.modelData
+                                font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
+                                font.weight: Font.DemiBold
+                                color: root.after === (parent.index === 1) ? Tokens.accent : Tokens.textSecondary
+                                Behavior on color { ColorAnimation { duration: Tokens.durFast; easing.type: Easing.OutCubic } }
                             }
-
-                            Row {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
-
-                                Image {
-                                    width: 22
-                                    height: 22
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    source: (typeof aiBridge !== "undefined" && aiBridge && modelData.thumb)
-                                            ? aiBridge.thumbForPath(String(modelData.thumb)) : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    cache: true
-                                }
-
-                                Column {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 0
-                                    Text {
-                                        text: "×" + Number(modelData.count || 0) + " 张"
-                                        font.family: Tokens.fontMono
-                                        font.pixelSize: Tokens.fontMicro
-                                        color: Tokens.textPrimary
-                                    }
-                                    Text {
-                                        width: 78
-                                        text: String(modelData.timeText || modelData.folderName || "")
-                                        elide: Text.ElideRight
-                                        font.family: Tokens.fontMono
-                                        font.pixelSize: 9
-                                        color: Tokens.textTertiary
-                                    }
-                                }
-                            }
-
-                            HoverHandler { id: sgHover }
-                            TapHandler {
-                                onTapped: root.askArchiveGroup(
-                                    [modelData.id],
-                                    String(modelData.folderName || "相近照片"),
-                                    Number(modelData.count || 0))
-                            }
-                            ToolTip.visible: sgHover.hovered
-                            ToolTip.delay: 400
-                            ToolTip.text: "归档这组到「相似照片/"
-                                          + String(modelData.folderName || "") + "」"
-                        }
-                    }
-
-                    GlassButton {
-                        height: 26
-                        fontSize: Tokens.fontMicro
-                        horizontalPadding: 8
-                        verticalPadding: 0
-                        visible: root.aiSimilarGroups.length > 1
-                        text: "全部归档"
-                        onClicked: {
-                            var ids = [];
-                            for (var i = 0; i < root.aiSimilarGroups.length; ++i)
-                                ids.push(root.aiSimilarGroups[i].id);
-                            root.askArchiveGroup(ids, "", -1);
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: root.changeView(parent.index === 1) }
                         }
                     }
                 }
             }
+            GlassButton {
+                objectName: "recognizeLocal"
+                visible: !root.inside && !root.expanded
+                enabled: root.classifier.ready && root.rawItems.length > 1
+                text: motion.active ? "跳过动画" : root.classifier.progress >= 0 ?
+                      ("取消 · " + root.classifier.progress + "%") : root.virtual ? "本地识别" : "识别并归档…"
+                primary: true
+                onClicked: root.recognize()
+            }
+            GlassButton {
+                visible: !!root.inside || !!root.expanded
+                text: root.inside ? "返回工作区" : "收起照片组"
+                primary: true
+                onClicked: Grouping.leave()
+            }
+            GlassButton {
+                visible: root.virtual && root.selectionCount > 1 && !root.inside && !motion.active
+                text: "合并为一组"
+                enabled: root.classifier.progress < 0
+                onClicked: root.editGroup("merge", root.items.filter(m => root.selected[m.mediaId]).map(m => m.mediaId))
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.width > 860 && root.virtual
+                color: Tokens.textSecondary; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
+                text: root.inside ? "组内 · " + root.items.length + " 张" :
+                      root.groups.length ? root.groups.length + " 组" + (root.after && root.width > 1040 ? "    滚轮翻片 · 右键展开 · Alt + 右键管理" : "") : "仅在本机分析"
+            }
+        }
+        Row {
+            anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 6
+            GlassButton {
+                visible: !root.virtual && root.canRestore
+                text: "撤回上次归档"
+                onClicked: undoDialog.visible = true
+            }
+            GlassButton {
+                visible: root.virtual && root.classifier.canUndo && !motion.active
+                text: "撤销分组操作"
+                enabled: root.classifier.progress < 0
+                onClicked: root.editGroup("undo", [])
+            }
+            GlassButton {
+                visible: root.virtual && root.classifier.hasEdits && !motion.active
+                text: "撤销全部分类"
+                enabled: root.classifier.progress < 0
+                onClicked: clearDialog.visible = true
+            }
+            GlassButton {
+                icon: "settings"; text: root.width > 1020 ? "识别与分类" : ""
+                onClicked: root.openSettingsRequested("classification")
+            }
         }
     }
-
-    // AI「清理建议删除」确认框（危险操作，先问再动文件）
-    // 以前用的是 Qt 原生 MessageDialog——在 Windows 上会弹成系统那种灰底
-    // 老式对话框，跟整个玻璃界面完全不搭；这里换成自绘 GlassDialog。
+    Menu {
+        id: groupMenu
+        property var group: root.membership[root.menuId]
+        MenuItem { text: "在查看器中打开"; onTriggered: root.groupRequested(root.menuId, groupMenu.group.ids, false) }
+        MenuItem { text: "双图对比"; enabled: !!groupMenu.group && groupMenu.group.ids.length > 1
+                   onTriggered: root.groupRequested(root.menuId, groupMenu.group.ids, true) }
+        MenuItem { text: "设为固定封面"; onTriggered: root.editGroup("cover", [root.menuId]) }
+        MenuItem { text: "将此照片移出组"; onTriggered: root.editGroup("remove", [root.menuId]) }
+        MenuItem { text: "解散整组"; onTriggered: root.editGroup("dissolve", [root.menuId]) }
+    }
+    Menu {
+        id: scopeMenu
+        anchors.centerIn: parent
+        MenuItem { text: "仅标记当前显示的照片"; onTriggered: root.applyMark(root.pendingMark, root.markTargets) }
+        MenuItem { text: "标记整组（当前筛选内）"; onTriggered: root.applyMark(root.pendingMark, Grouping.range(root.markTargets, "group")) }
+        MenuItem { text: "取消" }
+    }
     GlassDialog {
-        id: aiRejectDialog
-        // 自绘弹窗是普通 Item，必须抬到最上层，否则会被后面的照片网格盖住
-        // （以前用原生窗口弹窗，不存在层级问题）
-        z: 1000
-        title: "清理建议删除"
-        message: "将把 " + Number(root.folderAiStats.red || 0) + " 张被判为「建议删除」的照片："
-                 + (root.aiPreferRecycle ? "放进系统回收站" : "移到当前目录下的 _Rejected 文件夹")
-                 + "。\n处理后可点「撤回清理」还原，确定继续吗？"
-        confirmText: root.aiPreferRecycle ? "放进回收站" : "移到 _Rejected"
-        cancelText: "再想想"
-        danger: true
-        onConfirmed: {
-            if (typeof aiBridge !== "undefined" && aiBridge)
-                aiBridge.rejectLevels(["red"], root.aiPreferRecycle);
+        id: clearDialog; z: 1100
+        title: "撤销全部虚拟分类？"
+        message: "将清除当前目录的分组、固定封面及手动排除记录。原照片和选片标记保持不变。"
+        confirmText: "清除分类"
+        onConfirmed: root.editGroup("clear", [])
+    }
+    GlassDialog {
+        id: archiveDialog; z: 1100
+        title: "确认实体归档"
+        message: "将移动 " + (root.archivePlan.count || 0) + " 个文件（含配对 RAW），在当前目录的「相似照片」下创建 " + (root.archivePlan.groups || 0) + " 个子文件夹。移动后原路径上的标记将不再显示。"
+        confirmText: root.archivePlan.large ? "下一步" : "移动文件"
+        onConfirmed: if (root.archivePlan.large) largeDialog.visible = true
+                     else root.feedback(aiBridge.confirmLocalArchive(false))
+    }
+    GlassDialog {
+        id: largeDialog; z: 1101
+        title: "单独授权大文件"
+        message: "本次归档包含 " + (root.archivePlan.large || 0) + " 个超过阈值的文件。确认允许移动这些大文件并执行归档？"
+        confirmText: "授权并移动"
+        onConfirmed: root.feedback(aiBridge.confirmLocalArchive(true))
+    }
+    GlassDialog {
+        id: undoDialog; z: 1100
+        title: "撤回上次实体归档？"
+        message: "将最近一次归档的文件移回原目录，遇到重名时自动编号。"
+        onConfirmed: root.feedback(aiBridge.undoArchive())
+    }
+
+    Rectangle {
+        visible: root.floating && !!root.inside
+        anchors.top: groupBar.bottom; anchors.bottom: statusBar.top
+        width: parent.width; color: Tokens.scrim
+        MouseArea { anchors.fill: parent; onClicked: Grouping.leave() }
+        GlassSurface {
+            anchors.fill: parent; anchors.margins: 24; anchors.leftMargin: parent.width * .085; anchors.rightMargin: parent.width * .085
+            radius: Tokens.radiusXL; flatColor: Tokens.surface; elevation: 12
+            MouseArea { anchors.fill: parent }
         }
     }
 
-    // 相近照片归档确认框（会移动文件，先问再做）
     GlassDialog {
         id: folderTrashDialog
         objectName: "folderTrashDialog"
@@ -1917,44 +1816,39 @@ Item {
         onCancelled: root.pendingTrashFolder = ""
     }
 
-    GlassDialog {
-        id: aiArchiveDialog
-        z: 1000
-        title: "归档相近照片"
-        confirmText: "开始归档"
-        cancelText: "取消"
-        onConfirmed: {
-            if (typeof aiBridge !== "undefined" && aiBridge && root.aiArchiveIds.length > 0)
-                aiBridge.archiveSimilarGroups(root.aiArchiveIds);
-            root.aiArchiveIds = [];
-        }
-        onCancelled: root.aiArchiveIds = []
-    }
-
     // ============================================================ 网格
     // （子文件夹不再单独占一条不可滚动的 Flow，而是作为同款卡片放进网格，
     //   整页都是文件夹时也能像图片一样上下滚动。）
     GridView {
         id: grid
         objectName: "gridView"
-        anchors.top: aiBar.bottom
-        anchors.topMargin: Tokens.spaceS
+        anchors.top: groupBar.bottom
+        anchors.topMargin: root.floating && root.inside ? 38 : Tokens.spaceS
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: statusBar.top
-        anchors.bottomMargin: 0
-        anchors.leftMargin: Tokens.spaceL
-        anchors.rightMargin: Tokens.spaceL
+        anchors.bottomMargin: root.floating && root.inside ? 36 : 0
+        anchors.leftMargin: root.floating && root.inside ? root.width * .1 : Tokens.spaceL
+        anchors.rightMargin: anchors.leftMargin
         clip: true
         visible: root.viewMode === 0
-        model: root.displayItems
+        model: gridRows
+        interactive: !motion.active
+        opacity: root.switchOpacity
+        scale: root.switchScale
+        transformOrigin: Item.Top
+        displaced: Transition {
+            enabled: root.options.animation !== "off" && !motion.conveyor && !root.switchFading
+            NumberAnimation { properties: "x,y"; duration: motion.active ? Math.min(145, motion.cadence) : 275; easing.type: Easing.OutCubic }
+        }
+
         cellWidth: root.cellW
         cellHeight: root.cellH
         boundsBehavior: Flickable.StopAtBounds
         // 缓存区从 400 降到 200：400 像素相当于上下各多预建两整行格子
         // （一屏 28 个 → 一共建 59 个），打开大文件夹时这多出来的 30 个
         // 委托就是纯等待。200 只多预建一行，滚动时依然不会空白。
-        cacheBuffer: 200
+        cacheBuffer: motion.active ? 0 : 200
         // 委托池化：切目录 / 滚动时复用已创建的格子（含内部子项），
         // 不再把整屏委托销毁重建；配合 delegate 里 onMediaIdChanged 复位。
         reuseItems: true
@@ -1979,6 +1873,11 @@ Item {
                     ids.push(entry.mediaId);
             }
             root.media.setViewportIds(ids);
+            if (motion.active) {
+                let edge = Math.round(root.cellSize * root.dpr)
+                for (let j = Math.max(0, ids.length - 3*cols); j < ids.length; ++j)
+                    root.media.requestThumbById(ids[j], edge)
+            }
         }
         onContentYChanged: viewportTimer.restart()
         onHeightChanged: viewportTimer.restart()
@@ -1996,15 +1895,31 @@ Item {
 
         delegate: Item {
             id: cell
-            required property var modelData
+            required property int photoKey
+            required property int amount
+            readonly property var modelData: (index >= 0 && root.byKey[photoKey]) || ({mediaId: 0, name:""})
             required property int index
+            readonly property bool receiving: root.dragTarget === index && root.dragPhoto > 0
+            function flip(direction) { if (deckLoader.item) deckLoader.item.flip(direction) }
+            z: motion.active && index === motion.target ? 6 : receiving || cellHover.hovered ? 2 : 1
+            readonly property real folded: root.revealId && (root.expanded || root.inside) &&
+                root.membership[mediaId] && root.membership[mediaId] === root.membership[root.revealId]
+                ? 1 - root.unfold : 0
+            scale: 1 - .19 * folded
+            rotation: (index % 3 - 1) * 6 * folded
+            opacity: 1 - folded * (mediaId === root.revealId ? 0 : .94)
+            transform: Translate {
+                x: motion.conveyor && cell.index >= motion.shiftStart ? grid.cellWidth * motion.shift :
+                   cell.folded * (root.revealX - grid.x + grid.contentX - cell.x)
+                y: cell.folded * (root.revealY - grid.y + grid.contentY - cell.y) - 32 * cell.folded * (1-cell.folded)
+            }
             width: grid.cellWidth
             height: grid.cellHeight
 
             readonly property bool isFolder: modelData.isFolder === true
             readonly property bool isFocusedFolder: isFolder && root.focusedFolder === String(modelData.path || "")
             readonly property int mediaId: isFolder ? 0 : Number(modelData.mediaId)
-            readonly property bool isSelected: !isFolder && root.selected[modelData.mediaId] === true
+            readonly property bool isSelected: index >= 0 && !isFolder && root.selected[modelData.mediaId] === true
             // 标记状态直接查 root.markMap（一次取回的 JS 字典），
             // 标记变化时 marksChanged → markMap 替换 + markVersion 递增触发重算，
             // 不再每个格子跨语言调 markOf。
@@ -2054,8 +1969,7 @@ Item {
                     easing.type: Easing.OutCubic
                 }
             }
-            // AI 审片等级（"" / blue / green / red）；依赖 aiVersion 触发重算
-            readonly property string aiLevel: isFolder ? "" : (root.aiVersion, root.aiLevelFor(modelData.path))
+            // 云端 AI 审片已下线，不再计算 AI 等级
             // 本格子的最新元信息：一次取回整行，分辨率 / 大小都从它算，
             // 不再每个字段各跨一次语言调用
             readonly property var cellInfo: isFolder ? ({}) : root.infoOf(cell.mediaId)
@@ -2068,7 +1982,7 @@ Item {
             property bool cellReady: false
 
             function resolveSrc() {
-                if (!root.media || cell.isFolder)
+                if (!root.media || cell.isFolder || cell.mediaId <= 0)
                     return "";
                 // 新版缩略图统一是 image://thumb/<token>（内存直供），
                 // 不再有「读磁盘 PNG 转 base64」的兜底。
@@ -2076,7 +1990,7 @@ Item {
             }
 
             function askThumb() {
-                if (!root.media || cell.isFolder)
+                if (!root.media || cell.isFolder || cell.mediaId <= 0)
                     return;
                 // 必须按 mediaId 请求：index 是「排序 / 搜索之后的序号」，
                 // 和媒体模型的行号不是一回事，用 index 会请求到别的文件。
@@ -2125,16 +2039,15 @@ Item {
                 anchors.fill: parent
                 anchors.margins: Tokens.spaceXS
 
-                // AI 审片等级边框（套在缩略图外圈，蓝=收藏 / 绿=保留 / 红=建议删除）
+                scale: cell.receiving ? 1.065 : cellHover.hovered && !motion.active ? 1.026 : 1
+                Behavior on scale { NumberAnimation { duration: 156; easing.type: Easing.OutCubic } }
                 Rectangle {
-                    anchors.fill: parent
-                    radius: Tokens.radius5
-                    color: "transparent"
-                    border.width: 3
-                    border.color: root.aiLevelColor(cell.aiLevel)
-                    visible: !cell.isFolder && cell.aiLevel !== ""
+                    anchors.fill: parent; anchors.margins: -3; radius: Tokens.radiusM
+                    visible: !cell.isFolder
+                    color: cell.receiving ? Tokens.accent : Tokens.shadow
+                    opacity: cell.receiving ? 1 : cellHover.hovered ? .55 : 0
+                    Behavior on opacity { NumberAnimation { duration: 155 } }
                 }
-
                 HoverHandler {
                     id: cellHover
                     cursorShape: cell.isFolder ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -2162,8 +2075,9 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     radius: Tokens.radius5
+                    visible: !cell.isFolder || cell.isFocusedFolder
                     color: (cell.isFolder
-                            ? ((cell.isFocusedFolder || cellHover.hovered) ? Tokens.accentSoft : Tokens.surface)
+                            ? "transparent"
                             : ((isMarked || isSelected) ? Tokens.accentSoft : Tokens.surface))
                     border.width: cell.isFolder ? (cell.isFocusedFolder ? 2 : 1) : (isSelected ? 2 : 1)
                     border.color: (cell.isFolder
@@ -2173,34 +2087,52 @@ Item {
                     Behavior on border.color { ColorAnimation { duration: Tokens.durFast } }
                 }
 
-                // 文件夹卡片预览区：和图片缩略图同一位置、同一尺寸
-                Item {
-                    visible: cell.isFolder
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 40
-                    anchors.margins: 3
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: Tokens.radius3
-                        color: Tokens.surfaceSunken
-                        border.width: 1
-                        border.color: Tokens.separator
+                Loader {
+                    anchors.fill: parent; anchors.margins: 3; anchors.bottomMargin: 40
+                    active: cell.isFolder
+                    sourceComponent: FolderPreview {
+                        path: String(cell.modelData.path || "")
+                        media: root.media; tiled: root.options.folder === "tiles"
                     }
-                    AppIcon {
+                }
+                Loader {
+                    id: deckLoader
+                    anchors.fill: parent; anchors.margins: 3; anchors.bottomMargin: 40
+                    active: cell.amount > 1 && !cell.isFolder
+                    sourceComponent: StackDeck {
+                        amount: cell.amount
+                        natural: root.options.stack === "natural"
+                        hovered: cellHover.hovered || cell.receiving
+                        front: cell.thumbSrc
+                        members: cell.modelData.stack ? cell.modelData.stack.ids : []
+                        mid: cell.mediaId
+                        media: root.media
+                        edge: Math.round(root.cellSize * root.dpr)
+                    }
+                }
+                Rectangle {
+                    visible: cell.amount > 1
+                    x: 7; y: 7; height: 21; width: numberLabel.implicitWidth + 15
+                    radius: 8; color: "#ce151922"; border.color: "#55ffffff"
+                    Text {
+                        id: numberLabel
                         anchors.centerIn: parent
-                        name: "folder"
-                        size: Math.round(Math.min(parent.width, parent.height) * 0.46)
-                        color: Tokens.accent
+                        color: "white"; font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.fontLabel; font.weight: Font.DemiBold
+                        text: cell.amount
                     }
+                }
+                Rectangle {
+                    visible: root.after && !!root.membership[cell.mediaId] && !motion.active
+                    anchors.right: parent.right; anchors.bottom: parent.bottom
+                    anchors.margins: 5; width: 26; height: 18
+                    radius: 7; color: Tokens.fillHover
+                    AppIcon { name: "more"; size: 15; color: Tokens.textPrimary; anchors.centerIn: parent }
                 }
 
                 // 缩略图
                 Image {
-                    visible: !cell.isFolder
+                    visible: !cell.isFolder && cell.amount < 2
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -2215,7 +2147,7 @@ Item {
                     sourceSize.width: Math.round((root.cellSize - 8) * root.dpr)
                     sourceSize.height: Math.round((root.cellSize - 44) * root.dpr)
                     opacity: cell.thumbSrc !== "" ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { enabled: !motion.active; NumberAnimation { duration: 135; easing.type: Easing.OutCubic } }
                     transform: Translate { y: cell.markNudge }
                     Rectangle {
                         anchors.fill: parent
@@ -2234,6 +2166,7 @@ Item {
                     anchors.leftMargin: 6
                     anchors.right: parent.right
                     anchors.rightMargin: 6
+                    horizontalAlignment: cell.isFolder ? Text.AlignHCenter : Text.AlignLeft
                     anchors.bottom: cellMeta.top
                     anchors.bottomMargin: 1
                     text: modelData.name
@@ -2250,6 +2183,7 @@ Item {
                     anchors.rightMargin: 6
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 5
+                    horizontalAlignment: cell.isFolder ? Text.AlignHCenter : Text.AlignLeft
                     text: cell.isFolder
                           ? (Number(modelData.mediaTotal || 0) > 0
                              ? (Number(modelData.mediaTotal || 0) + " 项 · 文件夹")
@@ -2261,31 +2195,9 @@ Item {
                     color: Tokens.textTertiary
                 }
 
-                // AI 审片等级角标（左上角；若有 RAW/视频角标则顺延到其下方）
-                Rectangle {
-                    visible: !cell.isFolder && cell.aiLevel !== ""
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.leftMargin: 6
-                    anchors.topMargin: (modelData.kind === "raw" || modelData.kind === "video") ? 26 : 6
-                    width: aiPillText.implicitWidth + 10
-                    height: 17
-                    radius: 8
-                    color: root.aiLevelColor(cell.aiLevel)
-                    Text {
-                        id: aiPillText
-                        anchors.centerIn: parent
-                        text: root.aiLevelLabel(cell.aiLevel)
-                        font.family: Tokens.fontFamily
-                        font.pixelSize: Tokens.fontMicro
-                        font.weight: Font.DemiBold
-                        color: "#FFFFFF"
-                    }
-                }
-
                 // RAW / 视频角标
                 Rectangle {
-                    visible: !cell.isFolder && (modelData.kind === "raw" || modelData.kind === "video")
+                    visible: cell.amount < 2 && !cell.isFolder && (modelData.kind === "raw" || modelData.kind === "video")
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 6
@@ -2357,7 +2269,13 @@ Item {
     MouseArea {
         id: bandArea
         anchors.fill: grid
-        enabled: grid.visible
+        enabled: grid.visible && !motion.active && !foldAnim.running
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onWheel: function(wheel) {
+            let i = root.hitItemIndex(wheel.x, wheel.y)
+            let delta = wheel.angleDelta.y || wheel.pixelDelta.y
+            wheel.accepted = !!delta && !(wheel.modifiers & Qt.ShiftModifier) && root.cyclePhoto(i, delta > 0 ? -1 : 1)
+        }
         preventStealing: true
         property int pressedIndex: -1
         property bool dragged: false
@@ -2381,6 +2299,15 @@ Item {
                          && Math.abs(mouse.y - root.bandPressY) <= 4)
                 return;
             dragged = true;
+            let source = root.displayItems[pressedIndex]
+            if (source && root.after && !source.isFolder && !root.membership[source.mediaId] && source.kind !== "video" && root.groups.length) {
+                root.dragPhoto = source.mediaId
+                root.bandLastX = mouse.x
+                root.bandLastY = mouse.y
+                let i = root.hitItemIndex(mouse.x, mouse.y)
+                root.dragTarget = i >= 0 && root.displayItems[i].stack ? i : -1
+                return
+            }
             root.bandActive = true;
             root.bandLastX = mouse.x;
             root.bandLastY = mouse.y;
@@ -2392,10 +2319,14 @@ Item {
         onPositionChanged: function(mouse) { if (pressed) updateDrag(mouse); }
         onReleased: function(mouse) {
             updateDrag(mouse);
+            if (root.dragPhoto && root.dragTarget >= 0)
+                root.editGroup("merge", [root.displayItems[root.dragTarget].mediaId, root.dragPhoto])
+            root.dragPhoto = 0
+            root.dragTarget = -1
             root.bandActive = false;
             root.bandAutoSpeed = 0;
         }
-        onCanceled: { root.bandActive = false; root.bandAutoSpeed = 0; }
+        onCanceled: { root.dragPhoto = 0; root.dragTarget = -1; root.bandActive = false; root.bandAutoSpeed = 0; }
         onClicked: function(mouse) {
             if (dragged) return;
             var entry = root.displayItems[pressedIndex];
@@ -2403,8 +2334,15 @@ Item {
                 if (!root.bandCtrl) root.clearSelection();
             } else if (entry.isFolder) {
                 root.focusFolder(entry.path);
+            } else if (root.after && root.membership[entry.mediaId] &&
+                       (mouse.button === Qt.RightButton || ((mouse.x + grid.contentX) % root.cellW > root.cellW - 39 && (mouse.y + grid.contentY) % root.cellH > root.cellH - 35))) {
+                if (entry.stack && mouse.button === Qt.RightButton && !(mouse.modifiers & Qt.AltModifier))
+                    Grouping.openGroup(entry, "inline")
+                else Grouping.menu(entry, grid.x + mouse.x, grid.y + mouse.y)
             } else if (mouse.modifiers & Qt.ShiftModifier) {
                 root.selectRange(entry.itemIndex);
+            } else if (entry.stack && !root.bandCtrl) {
+                Grouping.openGroup(entry, root.options.opening)
             } else {
                 root.selectOne(entry.itemIndex, root.bandCtrl);
             }
@@ -2420,11 +2358,18 @@ Item {
                 root.navDir = 1;
                 root.navTo(entry.path);
             } else {
-                root.photoActivated(entry.mediaId);
+                root.openMember(entry);
             }
         }
     }
 
+    Image {
+        z: 50; visible: !!root.dragPhoto
+        x: grid.x + root.bandLastX - 42; y: grid.y + root.bandLastY - 42
+        width: 84; height: 84; rotation: 7; opacity: .85; clip: true
+        fillMode: Image.PreserveAspectCrop
+        source: root.dragPhoto ? root.media.thumbUrl(root.dragPhoto) : ""
+    }
     // 框选自动滚屏：鼠标停在网格下/上边缘时持续滚动并扩选
     FrameAnimation {
         id: bandScrollAnim
@@ -2460,7 +2405,7 @@ Item {
         }
     }
 
-    // 空状态提示：区分「真的空目录 / 搜索没匹配 / AI 筛选没结果 / 加载中」
+    // 空状态提示：区分「真的空目录 / 搜索没匹配 / 加载中」
     Text {
         id: emptyHint
         anchors.centerIn: parent
@@ -2472,8 +2417,6 @@ Item {
         text: {
             if (root.media && root.media.loading)
                 return "正在加载…";
-            if (root.aiFilter !== "all")
-                return "当前筛选条件下没有图片（文件夹不参与 AI 分级，已隐藏）。点上面的「全部」即可恢复显示。";
             if (String(root.searchText || "") !== "")
                 return "没有找到名称包含「" + root.searchText + "」的图片或文件夹。清空搜索框即可恢复显示。";
             if (root.markFilter === 1) return "没有未标记的照片，点击下方「全部」查看所有照片。";
@@ -2488,14 +2431,18 @@ Item {
     // 详细列表模式（每行左侧带缩略图）
     Item {
         id: listArea
-        anchors.top: aiBar.bottom
-        anchors.topMargin: Tokens.spaceS
+        anchors.top: groupBar.bottom
+        anchors.topMargin: root.floating && root.inside ? 38 : Tokens.spaceS
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: statusBar.top
-        anchors.leftMargin: Tokens.spaceL
-        anchors.rightMargin: Tokens.spaceL
+        anchors.bottomMargin: root.floating && root.inside ? 36 : 0
+        anchors.leftMargin: root.floating && root.inside ? root.width * .1 : Tokens.spaceL
+        anchors.rightMargin: anchors.leftMargin
         visible: root.viewMode === 1
+        opacity: root.switchOpacity
+        scale: root.switchScale
+        transformOrigin: Item.Top
 
         // 表头：和下面的列宽严格对齐
         Rectangle {
@@ -2519,7 +2466,6 @@ Item {
                 Text { width: 72; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "大小"; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontCaption; font.weight: Font.DemiBold; color: Tokens.textSecondary; horizontalAlignment: Text.AlignRight }
                 Text { width: 132; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "拍摄时间"; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontCaption; font.weight: Font.DemiBold; color: Tokens.textSecondary }
                 Text { width: 44; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "标记"; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontCaption; font.weight: Font.DemiBold; color: Tokens.textSecondary }
-                Text { width: Math.max(120, listHeader.width - 740); height: parent.height; verticalAlignment: Text.AlignVCenter; text: "AI 结论"; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontCaption; font.weight: Font.DemiBold; color: Tokens.textSecondary; elide: Text.ElideRight }
             }
         }
 
@@ -2531,10 +2477,14 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             clip: true
-            model: root.displayItems
+            model: root.viewMode === 1 ? gridRows : null
             boundsBehavior: Flickable.StopAtBounds
             // 列表行同样池化复用（切目录 / 滚动不重建行委托）
             reuseItems: true
+            displaced: Transition {
+                enabled: root.options.animation !== "off" && !motion.conveyor && !root.switchFading
+                NumberAnimation { properties: "x,y"; duration: motion.active ? 145 : 275; easing.type: Easing.OutCubic }
+            }
 
             function reportViewport() {
                 if (!root.media || root.displayItems.length === 0)
@@ -2572,7 +2522,9 @@ Item {
 
             delegate: Item {
                 id: listRow
-                required property var modelData
+                required property int photoKey
+                required property int amount
+                readonly property var modelData: (index >= 0 && root.byKey[photoKey]) || ({mediaId: 0, name: ""})
                 required property int index
                 width: listView.width
                 height: 52
@@ -2580,11 +2532,9 @@ Item {
                 readonly property bool isFolder: modelData.isFolder === true
                 readonly property bool isFocusedFolder: isFolder && root.focusedFolder === String(modelData.path || "")
                 readonly property int mediaId: isFolder ? 0 : Number(modelData.mediaId)
-                readonly property bool isSelected: !isFolder && root.selected[modelData.mediaId] === true
+                readonly property bool isSelected: index >= 0 && !isFolder && root.selected[modelData.mediaId] === true
                 readonly property string markState: isFolder ? ""
                     : (root.markVersion, String(root.markMap[String(modelData.path || "")] || ""))
-                readonly property string aiLevel: isFolder ? "" : (root.aiVersion, root.aiLevelFor(modelData.path))
-                readonly property string aiReason: isFolder ? "" : (root.aiVersion, root.aiReasonFor(modelData.path))
                 // 整行元信息一次取回（四种文本共用，避免一行查八次）
                 readonly property var rowInfo: isFolder ? ({}) : root.infoOf(listRow.mediaId)
 
@@ -2697,7 +2647,7 @@ Item {
                     Text {
                         width: 200
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.name
+                        text: (modelData.stack ? "[" + modelData.stack.total + "]  " : "") + modelData.name
                         elide: Text.ElideMiddle
                         font.family: Tokens.fontFamily
                         font.pixelSize: Tokens.fontData
@@ -2752,50 +2702,26 @@ Item {
                         color: listRow.markState === "" ? Tokens.textTertiary
                                : root.markColor(listRow.markState)
                     }
-                    Row {
-                        width: Math.max(120, listRow.width - 740)
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
-                        clip: true
-
-                        Rectangle {
-                            visible: listRow.aiLevel !== ""
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: listAiTag.implicitWidth + 10
-                            height: 18
-                            radius: 9
-                            color: root.aiLevelColor(listRow.aiLevel)
-                            Text {
-                                id: listAiTag
-                                anchors.centerIn: parent
-                                text: root.aiLevelLabel(listRow.aiLevel)
-                                font.family: Tokens.fontFamily
-                                font.pixelSize: Tokens.fontMicro
-                                font.weight: Font.DemiBold
-                                color: "#FFFFFF"
-                            }
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.max(40, parent.width - (listRow.aiLevel !== "" ? (listAiTag.implicitWidth + 16) : 0))
-                            text: listRow.aiLevel !== "" ? listRow.aiReason : "—"
-                            elide: Text.ElideRight
-                            font.family: Tokens.fontFamily
-                            font.pixelSize: Tokens.fontCaption
-                            color: listRow.aiLevel !== "" ? Tokens.textSecondary : Tokens.textTertiary
-                        }
-                    }
                 }
 
                 MouseArea {
                     anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: listRow.isFolder ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: function (mouse) {
                         root.forceActiveFocus();
                         if (listRow.isFolder) {
                             root.focusFolder(modelData.path);
                             return;
+                        }
+                        if (root.after && root.membership[modelData.mediaId] && mouse.button === Qt.RightButton) {
+                            if (modelData.stack && !(mouse.modifiers & Qt.AltModifier)) Grouping.openGroup(modelData, "inline")
+                            else Grouping.menu(modelData, mouse.x, listRow.mapToItem(root, 0, mouse.y).y)
+                            return
+                        }
+                        if (modelData.stack && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                            Grouping.openGroup(modelData, root.options.opening)
+                            return
                         }
                         var idx = Number(modelData.itemIndex);
                         if (idx < 0)
@@ -2810,7 +2736,7 @@ Item {
                             root.navDir = 1;
                             root.navTo(modelData.path);
                         } else {
-                            root.photoActivated(modelData.mediaId);
+                            root.openMember(modelData);
                         }
                     }
                 }
@@ -2949,64 +2875,7 @@ Item {
         }
     }
 
-    // 连拍分组仅在本地分析，不自动更改标记。
     Rectangle {
-        visible: root.groupOpen
-        z: 22
-        anchors.bottom: statusBar.top
-        anchors.left: parent.left
-        anchors.margins: 12
-        width: 414
-        height: Math.min(360, groupList.contentHeight + 72)
-        radius: 12
-        color: Tokens.surface
-        border.color: Tokens.separatorStrong
-        MouseArea { anchors.fill: parent }
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            y: 19
-            color: Tokens.textPrimary
-            font.family: Tokens.fontFamily
-            font.pixelSize: Tokens.fontBody
-            text: root.inspector.progress < 0 ? "无法分组"
-                : root.inspector.progress < 100 ? "正在本地分析  " + root.inspector.progress + "%"
-                : root.inspector.groups.length ? "相似照片 · " + root.inspector.groups.length + " 组" : "未找到相似照片"
-        }
-        GlassButton {
-            anchors.right: parent.right
-            anchors.margins: 12
-            y: 12
-            text: root.inspector.progress >= 0 && root.inspector.progress < 100 ? "取消" : "关闭"
-            onClicked: { root.groupOpen = false; root.inspector.cancelGroups(); }
-        }
-        ListView {
-            id: groupList
-            x: 14; y: 54
-            width: parent.width - 28
-            height: Math.max(0, parent.height - 66)
-            clip: true
-            model: root.inspector.groups
-            delegate: Row {
-                required property var modelData
-                spacing: 8
-                height: 38
-                Text {
-                    width: 210
-                    height: 30
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideMiddle
-                    color: Tokens.textPrimary
-                    text: modelData.ids.length + " 张  ·  " + modelData.label
-                }
-                GlassButton { text: "浏览"; onClicked: root.sequenceRequested(modelData.ids, false) }
-                GlassButton { text: "对比"; primary: true; onClicked: root.sequenceRequested(modelData.ids, true) }
-            }
-        }
-    }
-
-    // ============================================================ 状态栏
-    Item {
         id: statusBar
         anchors.left: parent.left
         anchors.right: parent.right
@@ -3042,16 +2911,6 @@ Item {
                     horizontalPadding: 10
                     fontSize: Tokens.fontData
                     onClicked: root.setMarkFilter(index)
-                }
-            }
-            GlassButton {
-                text: "相似分组"
-                enabled: root.items.length > 1
-                fontSize: Tokens.fontData
-                onClicked: {
-                    root.groupOpen = !root.groupOpen;
-                    if (root.groupOpen) root.inspector.groupSimilar(root.browseIds());
-                    else root.inspector.cancelGroups();
                 }
             }
             GlassButton {
@@ -3303,16 +3162,19 @@ Item {
         return (i === 0 ? b.toFixed(0) : b.toFixed(1)) + " " + units[i];
     }
 
-    readonly property var activeDialog: folderTrashDialog.visible ? folderTrashDialog
-        : aiArchiveDialog.visible ? aiArchiveDialog : aiRejectDialog.visible ? aiRejectDialog : null
+    readonly property var activeDialog: folderTrashDialog.visible ? folderTrashDialog :
+        largeDialog.visible ? largeDialog : archiveDialog.visible ? archiveDialog :
+        clearDialog.visible ? clearDialog : undoDialog.visible ? undoDialog :
+        groupMenu.visible ? groupMenu : scopeMenu.visible ? scopeMenu : null
     readonly property bool shortcutsEnabled: onScreen && visible && enabled && !searchInput.activeFocus
                                               && !activeDialog && media && !media.loading
 
     function handleBack() {
-        if (activeDialog) activeDialog.cancel();
+        if (activeDialog) { if (activeDialog.cancel) activeDialog.cancel(); else activeDialog.close() }
         else if (root.favPickerVisible) root.favPickerVisible = false;
         else if (root.sortMenuOpen) root.sortMenuOpen = false;
-        else if (root.groupOpen) { root.groupOpen = false; root.inspector.cancelGroups(); }
+        else if (motion.active) stopMotion()
+        else if (root.expanded || root.inside) Grouping.leave()
         else if (root.selectionCount || root.focusedFolder) root.clearSelection();
         else root.goUp();
     }

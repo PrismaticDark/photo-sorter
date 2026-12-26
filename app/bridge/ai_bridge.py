@@ -2494,6 +2494,65 @@ class AiBridge(QObject):
         return {"ok": restored, "failed": failed, "message": self._message}
 
     @Slot("QVariantList", result="QVariantMap")
+    def prepareLocalArchive(self, groups):
+        """Build a local move preview from live model IDs, never paths from QML."""
+        self._local_archive = None
+        model = self._media_model
+        if model.loading:
+            return {}
+        clusters, files = [], {}
+        from app.core.photo_groups import identify
+        for group in groups:
+            members = []
+            for mid in group["ids"]:
+                row = model.get(model.indexOfMediaId(mid))
+                if not row or row["kind"] == "video":
+                    return {}
+                path = row["path"]
+                for src in (path, raw_twin_of(path)):
+                    if src:
+                        files[src] = identify(src)
+                        if not files[src]:
+                            return {}
+                members.append(row)
+            clusters.append(members)
+        limit = self._config.large_file_mb << 20
+        self._local_archive = (model.folderPath, self.build_similar_groups(clusters), files)
+        return dict(groups=len(clusters), count=len(files),
+                    large=sum(record[3] > limit for record in files.values()))
+
+    @Slot(bool, result=str)
+    def confirmLocalArchive(self, approveLarge):
+        from app.core.photo_groups import identify
+        plan = getattr(self, "_local_archive", None)
+        self._local_archive = None
+        if not plan:
+            return "请重新识别"
+        folder, groups, files = plan
+        model = self._media_model
+        if (model.loading or model.folderPath != folder or
+                any(identify(path) != record for path, record in files.items()) or
+                any(raw_twin_of(p) and raw_twin_of(p) not in files
+                    for group in groups for p in group["paths"])):
+            return "目录或文件已变化，请刷新后重新识别"
+        if not approveLarge and any(r[3] > self._config.large_file_mb << 20 for r in files.values()):
+            return "大文件尚未授权"
+        self._similar_groups = groups
+        self._similar_flatten = False
+        return self.archiveSimilarGroups([])["message"]
+
+    @Slot(result=bool)
+    def canUndoArchive(self):
+        ops = self._load_reject_log().get("operations") or []
+        folder = self._media_model.folderPath
+        return bool(folder and ops and ops[-1].get("kind") == "archive"
+                    and _key_for(ops[-1]["folder"]) == _key_for(os.path.join(folder, SIMILAR_DIR_NAME)))
+
+    @Slot(result=str)
+    def undoArchive(self):
+        return self.undoReject()["message"] if self.canUndoArchive() else "当前目录没有可撤回的归档"
+
+    @Slot("QVariantList", result="QVariantMap")
     def archiveSimilarGroups(self, ids: list) -> dict:  # noqa: N802
         """把「相近照片」分组整体移动到一个文件夹里。
 

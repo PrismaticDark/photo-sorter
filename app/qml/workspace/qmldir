@@ -1,3 +1,6 @@
 module workspace
 WorkspaceView 1.0 WorkspaceView.qml
 NavButton 1.0 NavButton.qml
+StackDeck 1.0 StackDeck.qml
+FolderPreview 1.0 FolderPreview.qml
+GatherMotion 1.0 GatherMotion.qml

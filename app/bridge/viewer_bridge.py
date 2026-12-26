@@ -29,6 +29,7 @@ import time
 from collections import OrderedDict
 from bisect import bisect_left, insort
 from app.bridge.inspector import Inspector
+from app.bridge.group_bridge import GroupBridge
 from typing import Any
 
 from PySide6.QtCore import (
@@ -92,18 +93,9 @@ CURRENT_DECODE_THREADS = 2
 PREFETCH_THREADS = 1
 #: 翻页后保持安静的时长（秒）：这段期间不启动预取，等用户停下来再补
 PREFETCH_QUIET_SECONDS = 0.28
-#: 用户连续翻页（长按方向键 / 狂点下一张）的基准最小间隔（秒）。
-#: 约为 13 张/秒。真正的限速值是动态的（见 ``_nav_interval``）：
-#:   * 下一张已在高清缓存里、解码压力低 → 逐步压向 NAV_INTERVAL_FLOOR；
-#:   * 上一张还没出画面就急着翻下一张 / 在途解码线程占满 / 系统压力高
-#:     → 自动拉大间隔，等出图追上再恢复。
-#: 间隔内到达的翻页请求仍合并成一步延迟执行（不会丢方向，反向连按会互相
-#: 抵消），停手后不会残留长队列。
-NAV_MIN_INTERVAL = 0.075
-#: 动态限速的下限（秒）：约 28 张/秒，至少给圆环动画和纹理上传留两帧。
-NAV_INTERVAL_FLOOR = 0.028
-#: 动态限速的上限（秒）：解码跟不上时放慢到约 8.3 张/秒，避免整屏空白。
-NAV_INTERVAL_CEIL = 0.12
+#: 连续输入采用稳定节拍（60 Hz 下约三帧一张）。只有持续解码落后才逐级降速。
+NAV_MIN_INTERVAL = 0.050
+NAV_INTERVAL_CEIL = 0.120
 
 
 def _transparent_placeholder() -> QImage:
@@ -388,6 +380,7 @@ class ViewerBridge(QObject):
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._model = media_model
+        self._classification = GroupBridge(media_model, config, self)
         self._inspector = Inspector(media_model, self)
         self._session = getattr(media_model, "session", None)
         self._skipped = []
@@ -464,7 +457,9 @@ class ViewerBridge(QObject):
         self._last_step_time = 0.0
         self._pending_nav_dir = 0
         #: 动态翻页最小间隔（秒）：每次翻页时按出图/缓存/压力反馈自适应
-        self._nav_interval = float(NAV_MIN_INTERVAL)
+        self._nav_interval = NAV_MIN_INTERVAL
+        self._late_steps = 0
+        self._ready_steps = 0
         #: 当前图从翻页到出第一帧的实测延迟（秒，指数平滑）；0 表示还没样本
         self._decode_latency = 0.0
         #: 本次翻页后当前图还没有任何画面可显示（正在等后台首帧）
@@ -472,6 +467,7 @@ class ViewerBridge(QObject):
         self._nav_wait_started = 0.0
         self._nav_flush_timer = QTimer(self)
         self._nav_flush_timer.setSingleShot(True)
+        self._nav_flush_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._nav_flush_timer.timeout.connect(self._flush_pending_nav)
         self._prefetch_timer = QTimer(self)
         self._prefetch_timer.setSingleShot(True)
@@ -499,6 +495,7 @@ class ViewerBridge(QObject):
 
     # ------------------------------------------------------------------ 属性
 
+    classification = Property(QObject, lambda self: self._classification, constant=True)
     inspector = Property(QObject, lambda self: self._inspector, constant=True)
     lastPhoto = Property(str, lambda self: self._session.last if self._session else "",
                          notify=positionSaved)
@@ -767,10 +764,11 @@ class ViewerBridge(QObject):
             with self._cache_lock:
                 entry = self._cache.get(new_mid)
         has_entry = entry is not None
-        hd_entry = has_entry and not bool(entry.get("thumb"))
-        if self._last_nav_time > 0.0:
-            # 只在连续浏览过程中自适应；首次进入查看器保持基准间隔
-            self._adapt_nav_interval(prev_loading, has_entry, hd_entry)
+        if now - self._last_nav_time > RAPID_NAV_SECONDS:
+            self._nav_interval = NAV_MIN_INTERVAL
+            self._late_steps = self._ready_steps = 0
+        else:
+            self._adapt_nav_interval(prev_loading)
         self._nav_awaiting_ready = not has_entry
         self._nav_wait_started = now if not has_entry else 0.0
         # 两次翻页间隔很短 = 高速连翻；单次慢速翻页不算
@@ -843,17 +841,6 @@ class ViewerBridge(QObject):
                 self._cancel_pending_nav()
             else:
                 self._pending_nav_dir = max(-1, min(1, total))
-                # 动态间隔可能刚被缩短（比如目标图命中缓存）：把已经排好的
-                # 定时器提前到新间隔对应的时刻，不白白多等旧的长间隔。
-                interval = self._current_nav_interval()
-                elapsed = now - self._last_step_time if self._last_step_time > 0.0 else 1e9
-                wait_ms = max(1, int(round((interval - elapsed) * 1000)))
-                try:
-                    remaining_ms = int(self._nav_flush_timer.remainingTime())
-                except Exception:
-                    remaining_ms = -1
-                if remaining_ms < 0 or remaining_ms > wait_ms:
-                    self._nav_flush_timer.start(wait_ms)
             return
         interval = self._current_nav_interval()
         elapsed = now - self._last_step_time if self._last_step_time > 0.0 else 1e9
@@ -865,71 +852,22 @@ class ViewerBridge(QObject):
         self._step_now(step)
 
     def _current_nav_interval(self) -> float:
-        """当前生效的翻页最小间隔（秒），夹在动态限速范围内。"""
-        try:
-            value = float(self._nav_interval)
-        except Exception:
-            value = float(NAV_MIN_INTERVAL)
-        if self._burst >= 2 and not self._nav_awaiting_ready:
-            value = min(value, 0.030)
-        return max(NAV_INTERVAL_FLOOR, min(NAV_INTERVAL_CEIL, value))
+        return self._nav_interval
 
-    def _adapt_nav_interval(self, prev_loading: bool, has_entry: bool,
-                            hd_entry: bool) -> None:
-        """动态限速：按上一张是否已出画面、下一张是否已缓存、实测解码延迟、
-        在途线程占用和系统压力调整连续翻页的最小间隔。
-
-        * 上一张还没画面就翻到下一张 → 立即拉大间隔（乘性增），避免一路空白；
-        * 下一张已在高清缓存 → 逐步压向下限（最快约 28 张/秒）；
-        * 下一张只有缩略图 → 折中提速；
-        * 下一张需要现解 → 按实测首帧延迟留余量，并考虑解码线程是否占满；
-        * 系统压力高时至少保持基准间隔并随压力线性放慢，压力回落自动恢复。
-        """
-        cur = self._current_nav_interval()
+    def _adapt_nav_interval(self, prev_loading: bool) -> None:
+        # 单次缓存命中或未命中都不改速度。连续两次未出图才放慢，恢复更保守。
         if prev_loading:
-            target = max(cur * 1.35, cur + 0.015)
-            if self._decode_latency > 0.0:
-                target = max(target, self._decode_latency * 1.25)
-            target = min(NAV_INTERVAL_CEIL, target)
-            # 惩罚立即生效（0.6），连续两张跟不上时很快放慢到上限
-            self._nav_interval = cur * 0.4 + target * 0.6
+            self._ready_steps = 0
+            self._late_steps += 1
+            if self._late_steps >= 2:
+                self._nav_interval = min(NAV_INTERVAL_CEIL, self._nav_interval + 0.012)
+                self._late_steps = 0
         else:
-            if hd_entry:
-                target = NAV_INTERVAL_FLOOR
-            elif has_entry:
-                target = (NAV_INTERVAL_FLOOR + cur) * 0.5
-            else:
-                target = cur
-                if self._decode_latency > 0.0:
-                    target = max(NAV_INTERVAL_FLOOR + 0.01,
-                                 self._decode_latency * 1.15)
-            # 需要现解且当前解码线程已占满：先不提速
-            if not has_entry:
-                try:
-                    busy = len(self._current_inflight)
-                except Exception:
-                    busy = 0
-                if busy >= CURRENT_DECODE_THREADS:
-                    target = max(target, cur)
-            target = max(NAV_INTERVAL_FLOOR, min(NAV_INTERVAL_CEIL, target))
-            # 提速/恢复平滑进行（0.3），避免单次波动造成速度抖动
-            self._nav_interval = cur * 0.7 + target * 0.3
-
-        # 系统压力高时加保底放慢；压力回落则自动回到上面的动态值
-        pressure = 0.0
-        if self._perf is not None:
-            try:
-                pressure = float(self._perf.pressure)
-            except Exception:
-                pressure = 0.0
-        if pressure > 0.72:
-            self._nav_interval = max(
-                self._nav_interval,
-                min(NAV_INTERVAL_CEIL,
-                    NAV_MIN_INTERVAL * (1.0 + (pressure - 0.72) * 2.5)))
-        self._nav_interval = max(NAV_INTERVAL_FLOOR,
-                                 min(NAV_INTERVAL_CEIL,
-                                     float(self._nav_interval)))
+            self._late_steps = 0
+            self._ready_steps += 1
+            if self._ready_steps >= 8:
+                self._nav_interval = max(NAV_MIN_INTERVAL, self._nav_interval - 0.005)
+                self._ready_steps = 0
 
     def _note_current_ready(self, media_id: int) -> None:
         """当前图第一次有画面（缩略图打底 / 解码完成）：记录实测出图延迟。
@@ -959,7 +897,7 @@ class ViewerBridge(QObject):
         now = time.monotonic()
         if self._last_step_time > 0.0:
             remaining = self._current_nav_interval() - (now - self._last_step_time)
-            if remaining > 0.004:
+            if remaining > 0.001:
                 # 定时器略早触发时再等一小会儿，保持稳定节奏
                 self._pending_nav_dir = direction
                 self._nav_flush_timer.start(max(1, int(round(remaining * 1000))))
@@ -1163,7 +1101,9 @@ class ViewerBridge(QObject):
         self._last_nav_time = 0.0
         self._rapid_nav = False
         self._last_step_time = 0.0
-        self._nav_interval = float(NAV_MIN_INTERVAL)
+        self._nav_interval = NAV_MIN_INTERVAL
+        self._late_steps = 0
+        self._ready_steps = 0
         self._decode_latency = 0.0
         self._nav_awaiting_ready = False
         self._nav_wait_started = 0.0
