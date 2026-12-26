@@ -19,8 +19,12 @@ class GroupBridge(QObject):
     progressChanged = Signal()
     message = Signal(str)
     archiveReady = Signal("QVariantList")
+    # 流式识别：每分析完一小批照片就发出当前的临时分组（[[mediaId...], ...]），
+    # QML 收到后在识别进行中同步播放聚拢动画。
+    partialGroups = Signal("QVariantList")
     _returned = Signal(int, str, object)
     _advanced = Signal(int, int)
+    _stream = Signal(int, int, object)
 
     def __init__(self, model, config, parent):
         super().__init__(parent)
@@ -36,6 +40,7 @@ class GroupBridge(QObject):
         self.path = None
         self._returned.connect(self._finish, Qt.QueuedConnection)
         self._advanced.connect(self._advance, Qt.QueuedConnection)
+        self._stream.connect(self._apply_stream, Qt.QueuedConnection)
         self._timer = QTimer(self, singleShot=True, interval=0)
         self._timer.timeout.connect(self.restore)
         for signal in ("modelReset", "folderPathChanged", "loadingChanged"):
@@ -98,6 +103,13 @@ class GroupBridge(QObject):
 
     @Slot("QVariantList", bool)
     def recognize(self, ids, physical):
+        self._recognize(ids, physical, False)
+
+    @Slot("QVariantList", bool, bool)
+    def recognizeStreaming(self, ids, physical, stream):
+        self._recognize(ids, physical, bool(stream))
+
+    def _recognize(self, ids, physical, stream):
         if not self._ready or self._progress >= 0 or self.model.loading:
             return
         rows = {m["mediaId"]: m for m in json.loads(self.model.snapshotJson())}
@@ -105,16 +117,54 @@ class GroupBridge(QObject):
             self.message.emit("请清除筛选后再识别整个目录")
             return
         photos = [rows[mid] for mid in ids if rows[mid]["kind"] != "video"]
+        order = [p["mediaId"] for p in photos]
+        rank = {mid: i for i, mid in enumerate(order)}
+        locked = set(self.book.excluded)
+        for group in self.book.groups:
+            if group.get("manual"):
+                locked.update(group.get("ids", ()))
         self._generation += 1
         self._progress = 0
         self.progressChanged.emit()
-        self._submit("physical" if physical else "auto", self._analyze, self._generation, photos)
+        self._submit("physical" if physical else "auto", self._analyze,
+                     self._generation, photos, locked, rank, order, stream)
 
-    def _analyze(self, generation, photos):
+    @Slot(int, int, object)
+    def _apply_stream(self, gen, percent, groups):
+        if gen != self._generation or self._progress < 0:
+            return
+        if percent > self._progress:
+            self._progress = min(99, percent)
+            self.progressChanged.emit()
+        self.partialGroups.emit(groups)
+
+    def _analyze(self, generation, photos, locked=None, rank=None, order=None, stream=False):
         from app.core.photo_analysis import (load_preview, hist_signature, grid_signature,
                                              cluster_bursts, dhash, exif_shot_time)
-        signatures, files = [], {}
-        for n, row in enumerate(photos):
+        total = len(photos)
+        if order is None:
+            order = [p["mediaId"] for p in photos]
+        if rank is None:
+            rank = {mid: i for i, mid in enumerate(order)}
+        locked = locked or set()
+
+        # 按当前展示顺序分析：中途得到的临时分组就是已扫描前缀里的分组，封面
+        # （组内排位最靠前的照片）一旦出现就不会再变，新成员也总排在封面之后，
+        # 正好契合聚拢动画的“向封面聚拢”模型；最终落盘仍按原顺序组装签名，
+        # 与旧版结果完全一致。
+        marks = set()
+        if stream and total > 2:
+            for mark in (2, 4, 8):
+                if mark < total:
+                    marks.add(mark)
+            step = max(8, total // 48)
+            mark = 8 + step
+            while mark < total:
+                marks.add(mark)
+                mark += step
+        sig_by_mid, files = {}, {}
+        last_groups = []
+        for pos, row in enumerate(photos):
             if generation != self._generation:
                 return None
             mid, path = row["mediaId"], row["path"]
@@ -124,19 +174,37 @@ class GroupBridge(QObject):
             try:
                 pixels = load_preview(path, max_edge=192)
                 if pixels is not None and record and record == identify(path):
-                    stamp = row["shotTime"] or exif_shot_time(path)
-                    signatures.append(dict(id=mid, path=path, shot_time=stamp,
+                    stamp = row.get("shotTime") or exif_shot_time(path)
+                    sig_by_mid[mid] = dict(id=mid, path=path, shot_time=stamp,
                                            hist=hist_signature(pixels), grid=grid_signature(pixels),
-                                           dhash=dhash(pixels)))
+                                           dhash=dhash(pixels))
             except Exception:
-                continue
-            if n % 8 == 0:
-                self._advanced.emit(generation, int(100 * n / len(photos)))
+                pass
+            done = pos + 1
+            if done % 8 == 0 or done == total:
+                self._advanced.emit(generation, min(99, int(100 * done / total)))
+            if stream and done in marks:
+                current = [sig_by_mid[m] for m in order if m in sig_by_mid]
+                clusters = cluster_bursts(current, min_group=2, max_group=total,
+                                          tiers=((10, .65), (180, .80)), anchor_min=.58)
+                groups = []
+                for cluster in clusters:
+                    if len(cluster) <= 1:
+                        continue
+                    ids = sorted((item["id"] for item in cluster if item["id"] not in locked),
+                                 key=lambda mid: rank.get(mid, 1 << 60))
+                    if len(ids) > 1:
+                        groups.append(ids)
+                groups.sort(key=lambda ids: rank.get(ids[0], 1 << 60))
+                if groups and groups != last_groups:
+                    last_groups = groups
+                    self._stream.emit(generation, min(100, int(100 * done / total)), groups)
+        signatures = [sig_by_mid[m] for m in order if m in sig_by_mid]
         if photos and not signatures:
             raise ValueError("没有可读取的照片，已保留原分类")
-        clusters = cluster_bursts(signatures, min_group=2, max_group=len(photos),
+        clusters = cluster_bursts(signatures, min_group=2, max_group=total,
                                   tiers=((10, .65), (180, .80)), anchor_min=.58)
-        return [[p["id"] for p in c] for c in clusters if len(c) > 1], files, [p["mediaId"] for p in photos]
+        return [[p["id"] for p in c] for c in clusters if len(c) > 1], files, order
 
     @Slot(int, str, object)
     def _finish(self, gen, kind, result):

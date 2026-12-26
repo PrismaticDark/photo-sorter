@@ -102,6 +102,10 @@ Item {
     property var fronts: ({})
     property bool after: false
     property bool gatherPending: false
+    // 流式聚拢：识别进行中收到中间分组就立刻开始播放动画，识别结束立即收束。
+    property bool streamGather: false
+    property bool streamExpandPending: false
+    property int streamGroupCount: 0
     property int expanded: 0
     property int inside: 0
     property bool floating: false
@@ -163,6 +167,9 @@ Item {
     }
     function stopMotion() {
         motion.cancel()
+        streamGather = false
+        streamExpandPending = false
+        streamGroupCount = 0
         gatherPending = false
         abortSwitch()
         rebuild(true)
@@ -224,10 +231,11 @@ Item {
             let it = view.itemAtIndex(index)
             offsetY = it ? (it.y - keepY) : 5
         }
-        if (motion.active) {
-            motion.cancel()
-            gatherPending = false
-        }
+        motion.cancel()
+        streamGather = false
+        streamExpandPending = false
+        streamGroupCount = 0
+        gatherPending = false
         let wasInside = !!(inside || expanded)
         if (wasInside) {
             Grouping.leave(true)
@@ -309,11 +317,46 @@ Item {
             root.switchScale = 1
         }
     }
+    function canStreamGather() {
+        if (!classifier || !classifier.ready || classifier.progress >= 0)
+            return false
+        if (!virtual || !onScreen || viewMode !== 0 || inside || expanded || floating)
+            return false
+        if (!options || options.animation === "off" || switchFading || viewSwitchAnim.running)
+            return false
+        if (searchText || markFilter || rawItems.length < 2)
+            return false
+        return true
+    }
+    // 进入「边识别边聚拢」模式：识别前视图本来就是平铺的，直接让动画进入流式态；
+    // 只有当前处于识别后折叠视图（或还有挂起的重建）时，才同步展开成平铺起点，
+    // 避免大目录点击识别时白白整表重建一次造成卡顿。
+    function beginStreamGather() {
+        streamGather = true
+        streamGroupCount = 0
+        gatherPending = false
+        if (after || rebuildPending) {
+            rebuildTimer.stop()
+            rebuildPending = false
+            rebuildKeepScroll = true
+            streamExpandPending = true
+            doRebuild()
+        } else {
+            motion.beginStream()
+        }
+    }
     function recognize() {
-        if (motion.active) { stopMotion(); return }
         if (classifier.progress >= 0) { classifier.cancel(); return }
+        if (motion.active) { stopMotion(); return }
         if (searchText || markFilter) { feedback("请先清除搜索和筛选，再识别整个目录"); return }
-        classifier.recognize(rawItems.map(m => m.mediaId), !virtual)
+        let ids = rawItems.map(m => m.mediaId)
+        if (canStreamGather()) {
+            beginStreamGather()
+            classifier.recognizeStreaming(ids, false, true)
+            if (classifier.progress < 0) stopMotion()
+            return
+        }
+        classifier.recognize(ids, !virtual)
     }
     // 专为点击「AI 识别后」自动触发：只启动本地识别（不移动文件），不复用 recognize() 的取消开关逻辑。
     function startLocalRecognize() {
@@ -329,6 +372,15 @@ Item {
             return false
         }
         abortSwitch()
+        if (canStreamGather()) {
+            beginStreamGather()
+            classifier.recognizeStreaming(ids, false, true)
+            if (classifier.progress < 0) {
+                stopMotion()
+                return false
+            }
+            return true
+        }
         if (motion.active) {
             motion.cancel()
             gatherPending = false
@@ -358,11 +410,11 @@ Item {
         changeView(virtual && groups.length > 0)
     }
     onViewModeChanged: {
-        if (motion.active) stopMotion()
+        if (motion.active || streamGather) stopMotion()
         abortSwitch()
     }
     onOptionsChanged: if (options.animation === "off") {
-        if (motion.active) stopMotion()
+        if (motion.active || streamGather) stopMotion()
         abortSwitch()
     }
     ListModel { id: gridRows }
@@ -371,13 +423,42 @@ Item {
         workspace: root
         grid: gridViewRef
         rows: gridRows
-        onSettled: root.rebuild(true)
+        onSettled: {
+            if (root.streamGather) {
+                root.streamGather = false
+                root.streamExpandPending = false
+                root.streamGroupCount = 0
+                root.gatherPending = false
+            }
+            root.rebuild(true)
+        }
     }
     readonly property var gridViewRef: grid
-    readonly property bool gathering: motion.active
+    readonly property bool gathering: motion.active || streamGather
     Connections {
         target: root.classifier
         function onMessage(text) { root.feedback(text) }
+        function onPartialGroups(groups) {
+            if (!root.streamGather)
+                return
+            root.streamGroupCount = groups ? groups.length : 0
+            if (!groups || !groups.length)
+                return
+            let prepared = []
+            for (let i = 0; i < groups.length; ++i) {
+                let ids = groups[i]
+                if (!ids || ids.length < 2)
+                    continue
+                prepared.push({ ids: ids, cover: ids[0], manual: false })
+            }
+            if (prepared.length)
+                motion.feed(prepared)
+        }
+        function onProgressChanged() {
+            // 识别被取消/失败（非正常完成）：流式聚拢只是临时展示，立刻恢复原视图。
+            if (root.classifier.progress < 0 && root.streamGather)
+                root.stopMotion()
+        }
         function onChanged(action) {
             if (root.switchFading || viewSwitchAnim.running) {
                 viewSwitchAnim.stop()
@@ -386,6 +467,10 @@ Item {
                 root.switchOpacity = 1
                 root.switchScale = 1
             }
+            let streaming = root.streamGather
+            root.streamGather = false
+            root.streamExpandPending = false
+            root.streamGroupCount = 0
             motion.cancel()
             root.gatherPending = false
             root.groups = JSON.parse(root.classifier.snapshot)
@@ -408,8 +493,11 @@ Item {
                     root.fronts = {}
                 root.after = root.virtual && root.groups.length > 0
                 if (action === "auto") {
-                    root.gatherPending = root.onScreen && !root.viewMode && root.after &&
-                        root.options.animation !== "off" && !root.searchText && !root.markFilter
+                    // 流式识别已经在识别过程中播过聚拢动画，完成瞬间直接定稿收束，
+                    // 不再等识别结束后从头慢放一遍完整动画。
+                    if (!streaming)
+                        root.gatherPending = root.onScreen && !root.viewMode && root.after &&
+                            root.options.animation !== "off" && !root.searchText && !root.markFilter
                     if (!root.groups.length) root.feedback("未找到可聚合的照片")
                 }
             }
@@ -552,7 +640,7 @@ Item {
 
     onOnScreenChanged: {
         if (!root.onScreen) {
-            if (motion.active || gatherPending) stopMotion()
+            if (motion.active || gatherPending || streamGather) stopMotion()
             else abortSwitch()
             if (root.media) root.media.setScrolling(false);
             return;
@@ -570,6 +658,8 @@ Item {
     function doRebuild() {
         rebuildPending = false;
         if (motion.active) motion.cancel()
+        const streamExpand = streamExpandPending && streamGather
+        streamExpandPending = false
         const animate = gatherPending && onScreen && virtual && after && !viewMode
         gatherPending = false
         var keepScroll = root.rebuildKeepScroll;
@@ -670,7 +760,7 @@ Item {
                 });
             }
         }
-        Grouping.project(list, display, animate)
+        Grouping.project(list, display, animate || streamExpand)
         display = root.displayItems
         if (root.focusedFolder && !display.some(function(entry) {
             return entry.isFolder && entry.path === root.focusedFolder;
@@ -685,6 +775,13 @@ Item {
         if (animate) {
             grid.forceLayout()
             motion.start(JSON.parse(root.classifier.snapshot))
+        } else if (streamExpand) {
+            grid.forceLayout()
+            motion.beginStream()
+            if (keepScroll && savedY > 0) {
+                restoreScroll(savedY)
+                Qt.callLater(function () { root.restoreScroll(savedY); })
+            }
         } else if (pendingY >= 0) {
             let y = pendingY
             pendingY = -1
@@ -1689,8 +1786,8 @@ Item {
                 objectName: "recognizeLocal"
                 visible: !root.inside && !root.expanded
                 enabled: root.classifier.ready && root.rawItems.length > 1
-                text: motion.active ? "跳过动画" : root.classifier.progress >= 0 ?
-                      ("取消 · " + root.classifier.progress + "%") : root.virtual ? "本地识别" : "识别并归档…"
+                text: root.classifier.progress >= 0 ? ("取消 · " + root.classifier.progress + "%") :
+                      motion.active ? "跳过动画" : root.virtual ? "本地识别" : "识别并归档…"
                 primary: true
                 onClicked: root.recognize()
             }
@@ -1701,7 +1798,7 @@ Item {
                 onClicked: Grouping.leave()
             }
             GlassButton {
-                visible: root.virtual && root.selectionCount > 1 && !root.inside && !motion.active
+                visible: root.virtual && root.selectionCount > 1 && !root.inside && !motion.active && !root.streamGather
                 text: "合并为一组"
                 enabled: root.classifier.progress < 0
                 onClicked: root.editGroup("merge", root.items.filter(m => root.selected[m.mediaId]).map(m => m.mediaId))
@@ -1711,6 +1808,8 @@ Item {
                 visible: root.width > 860 && root.virtual
                 color: Tokens.textSecondary; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
                 text: root.inside ? "组内 · " + root.items.length + " 张" :
+                      root.classifier.progress >= 0 ? ("AI 识别中" +
+                          (root.streamGather && root.streamGroupCount ? " · 已聚 " + root.streamGroupCount + " 组" : "")) :
                       root.groups.length ? root.groups.length + " 组" + (root.after && root.width > 1040 ? "    滚轮翻片 · 右键展开 · Alt + 右键管理" : "") : "仅在本机分析"
             }
         }
@@ -1722,13 +1821,13 @@ Item {
                 onClicked: undoDialog.visible = true
             }
             GlassButton {
-                visible: root.virtual && root.classifier.canUndo && !motion.active
+                visible: root.virtual && root.classifier.canUndo && !motion.active && !root.streamGather
                 text: "撤销分组操作"
                 enabled: root.classifier.progress < 0
                 onClicked: root.editGroup("undo", [])
             }
             GlassButton {
-                visible: root.virtual && root.classifier.hasEdits && !motion.active
+                visible: root.virtual && root.classifier.hasEdits && !motion.active && !root.streamGather
                 text: "撤销全部分类"
                 enabled: root.classifier.progress < 0
                 onClicked: clearDialog.visible = true
@@ -2123,7 +2222,7 @@ Item {
                     }
                 }
                 Rectangle {
-                    visible: root.after && !!root.membership[cell.mediaId] && !motion.active
+                    visible: root.after && !!root.membership[cell.mediaId] && !motion.active && !root.streamGather
                     anchors.right: parent.right; anchors.bottom: parent.bottom
                     anchors.margins: 5; width: 26; height: 18
                     radius: 7; color: Tokens.fillHover
@@ -3173,7 +3272,7 @@ Item {
         if (activeDialog) { if (activeDialog.cancel) activeDialog.cancel(); else activeDialog.close() }
         else if (root.favPickerVisible) root.favPickerVisible = false;
         else if (root.sortMenuOpen) root.sortMenuOpen = false;
-        else if (motion.active) stopMotion()
+        else if (motion.active || root.streamGather) stopMotion()
         else if (root.expanded || root.inside) Grouping.leave()
         else if (root.selectionCount || root.focusedFolder) root.clearSelection();
         else root.goUp();

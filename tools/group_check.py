@@ -72,17 +72,40 @@ def run(home):
         pump(600)
         print("folder", previews)
         invoke(ws, "recognize")
-        until(lambda: bool(ws.property("gathering")))
+        assert ws.property("gathering") and classifier.progress >= 0
         start = time.monotonic()
-        assert classifier.path.exists()
-        counts = []
+        counts, live, liveChanges, prevCount = [], 0, 0, grid.property("count")
         while ws.property("gathering"):
-            pump(55)
-            counts.append(grid.property("count"))
+            pump(30)
+            now = grid.property("count")
+            counts.append(now)
+            if classifier.progress >= 0:
+                live += 1
+                if now < prevCount:
+                    liveChanges += 1
+            prevCount = now
             assert time.monotonic() - start < 6
         pump(250)
-        print("grid", counts, "seconds", round(time.monotonic()-start-.25, 2))
-        assert len(set(counts)) > 15 and min(counts) == 3 and counts == sorted(counts, reverse=True)
+        print("grid", counts, "live", live, "liveChanges", liveChanges,
+              "seconds", round(time.monotonic()-start-.25, 2))
+        assert live >= 1 and liveChanges >= 1 and counts == sorted(counts, reverse=True)
+        assert grid.property("count") == 3
+        assert classifier.progress < 0 and classifier.path.exists()
+        assert len(classifier.book.groups[0]["ids"]) == 180
+        # 流式识别中途取消：临时聚拢立即撤回，恢复原有 3 项（组 + 单张 + 文件夹）
+        invoke(ws, "recognize")
+        assert ws.property("gathering") and classifier.progress >= 0
+        pump(120)
+        invoke(ws, "recognize")
+        until(lambda: classifier.progress < 0 and not ws.property("gathering"))
+        pump(250)
+        assert grid.property("count") == 3 and len(classifier.book.groups[0]["ids"]) == 180
+        # 识别后视图里再次识别：自动展开为平铺起点再流式聚拢，结束后折叠回 3 项
+        invoke(ws, "recognize")
+        assert ws.property("gathering") and classifier.progress >= 0
+        until(lambda: not ws.property("gathering"), 15)
+        pump(250)
+        assert classifier.progress < 0 and grid.property("count") == 3
         assert len(classifier.book.groups[0]["ids"]) == 180
         ids = classifier.book.groups[0]["ids"][:]
         settings.setClassification("folder", "tiles")
@@ -169,6 +192,28 @@ def run(home):
         classifier.edit("undo", [])
         assert classifier.book.excluded
         print("Restore, isolation, dissolve and undo OK")
+        # 多组流式识别：三组同色连拍 + 5 张独立照片，识别中边聚拢、完成即折叠
+        settings.setClassification("animation", "adaptive")
+        mixed = home / "mixed"
+        mixed.mkdir()
+        for gi, color in enumerate(("#b33", "#3b3", "#33b")):
+            for j in range(8):
+                im = Image.new("RGB", (200, 140), color)
+                ImageDraw.Draw(im).text((60, 50), f"{gi}-{j}", fill="#fff")
+                im.save(mixed / f"g{gi}_{j}.jpg")
+        for j, color in enumerate(("#111", "#eee", "#a5a", "#5aa", "#aa5")):
+            Image.new("RGB", (200, 140), color).save(mixed / f"s{j}.jpg")
+        mm.setFolder(str(mixed))
+        until(lambda: classifier.ready and mm.count == 29)
+        pump(250)
+        invoke(ws, "recognize")
+        assert ws.property("gathering") and classifier.progress >= 0
+        until(lambda: not ws.property("gathering"), 15)
+        pump(300)
+        assert classifier.progress < 0
+        assert sorted(len(g["ids"]) for g in classifier.book.groups) == [8, 8, 8]
+        assert grid.property("count") == 8
+        print("Multi-group streaming OK")
         assert not _ERRORS and not _WARNINGS
     finally:
         del engine

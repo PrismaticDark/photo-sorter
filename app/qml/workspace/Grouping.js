@@ -124,7 +124,7 @@ function sync(keys) {
 
 function flip(index, direction) {
     let old = root.displayItems[index]
-    if (!old || !old.stack || motion.active) return false
+    if (!old || !old.stack || motion.active || root.streamGather) return false
     const g = old.stack
     if (g.ids.length < 2) return false
     let id = g.ids[(g.ids.indexOf(old.mediaId) + direction + g.ids.length) % g.ids.length]
@@ -145,7 +145,7 @@ function flip(index, direction) {
 }
 
 function openGroup(entry, mode) {
-    if (motion.active || !entry.stack) return
+    if (motion.active || root.streamGather || !entry.stack) return
     const id = entry.mediaId
     if (mode === "viewer") {
         root.groupRequested(id, entry.stack.ids, false)
