@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl, Qt
-from PySide6.QtGui import QColor
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtWidgets import QApplication
@@ -329,43 +328,6 @@ def _hide_console_if_private() -> None:
         pass
 
 
-def _make_splash():
-    """启动画面：在依赖检查和桥接对象创建期间先给用户一个可见状态。"""
-    try:
-        from PySide6.QtCore import Qt
-        from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
-        from PySide6.QtWidgets import QSplashScreen
-
-        pix = QPixmap(460, 240)
-        pix.fill(QColor("#101014"))
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor("#2a2d36"))
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(0.5, 0.5, 459, 239, 16, 16)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#1562ce"))
-        p.drawRoundedRect(34, 34, 48, 48, 14, 14)
-        p.setFont(QFont("Microsoft YaHei UI", 22, QFont.Bold))
-        p.setPen(QColor("#ffffff"))
-        p.drawText(34, 34, 48, 48, Qt.AlignCenter, "S")
-        p.setFont(QFont("Microsoft YaHei UI", 17, QFont.Bold))
-        p.setPen(QColor("#f3f3f7"))
-        p.drawText(98, 34, 320, 28, Qt.AlignLeft | Qt.AlignVCenter, "图片筛选器")
-        p.setFont(QFont("Microsoft YaHei UI", 10))
-        p.setPen(QColor("#9aa3b2"))
-        p.drawText(98, 62, 320, 20, Qt.AlignLeft | Qt.AlignVCenter, "Sift · Photo Sorter")
-        p.end()
-        splash = QSplashScreen(pix)
-        splash.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.SplashScreen)
-        splash.show()
-        splash.showMessage("正在启动，请稍候…", Qt.AlignLeft | Qt.AlignBottom,
-                           QColor("#b4b9c6"))
-        return splash
-    except Exception:
-        return None
-
-
 def _check_dependencies() -> bool:
     """启动前依赖自检；返回 True 表示可以继续启动。
 
@@ -458,14 +420,9 @@ def main() -> int:
         except Exception:
             pass
 
-    splash = _make_splash()
     _hide_console_if_private()
     runtime = Runtime()
     runtime.missing_optional = _missing_optional()
-    if splash is not None:
-        splash.showMessage("正在载入界面…", Qt.AlignLeft | Qt.AlignBottom,
-                           QColor("#b4b9c6"))
-        app.processEvents()
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(QML_DIR))
@@ -487,8 +444,6 @@ def main() -> int:
     roots = engine.rootObjects()
     if not roots:
         print(f"[main] 加载 {page} 失败", file=sys.stderr)
-        if splash is not None:
-            splash.close()
         runtime.shutdown()
         return 1
 
@@ -537,8 +492,6 @@ def main() -> int:
                                      Qt.QueuedConnection,
                                      Q_ARG("QVariant", "canvas"))
 
-    if splash is not None:
-        splash.finish(window)
     app.aboutToQuit.connect(runtime.shutdown)
     code = app.exec()
     # 先销毁 QML 引擎：此时上下文属性还在，避免销毁期的「of null」报错
