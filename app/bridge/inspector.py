@@ -7,7 +7,7 @@ from collections import OrderedDict
 from PySide6.QtCore import QObject, QRect, Signal, Slot, Qt
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
-from app.core.decoder import decode_image, decode_video_frame
+from app.core.decoder import decode_image, decode_video_frame, missing_decoder_hint
 from app.core.engine import get_engine, Priority
 
 
@@ -16,6 +16,8 @@ def read_region(path, kind, rect, edge):
     if not rect:
         image = (decode_video_frame(path, max_edge=edge) if kind == "video"
                  else decode_image(path, max_edge=edge))
+        if image is None or image.isNull():
+            raise ValueError(missing_decoder_hint(path) or "无法解码这张照片")
         return image, ()
     x, y, w, h = rect
     region = QRect(x, y, w, h)
@@ -38,7 +40,7 @@ def read_region(path, kind, rect, edge):
         raise ValueError("此格式无法分区读取超大原图，已保留预览")
     image = decode_image(path, max_edge=None)
     if image is None or image.isNull():
-        raise ValueError("无法读取原图")
+        raise ValueError(missing_decoder_hint(path) or "无法读取原图")
     if not image.rect().contains(region):
         raise ValueError("图片可用尺寸不足，已保留预览")
     image = image.copy(region)

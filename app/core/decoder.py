@@ -67,6 +67,23 @@ def _is_raw(path: str | Path) -> bool:
         return False
 
 
+def missing_decoder_hint(path: str | Path) -> str:
+    """解码失败时返回缺失依赖的可操作提示；无法判断时返回空串。"""
+    try:
+        p = Path(path)
+    except Exception:
+        return ""
+    if _is_heic(p):
+        if not ensure_heif():
+            return "HEIC/HEIF 无法打开：缺少 pillow-heif，请运行 pip install pillow-heif"
+    elif _is_raw(p):
+        try:
+            import rawpy  # noqa: F401
+        except Exception:
+            return "RAW 无法打开：缺少 rawpy，请运行 pip install rawpy"
+    return ""
+
+
 def fit_edge(width: int, height: int, max_edge: int | None) -> tuple[int, int]:
     """按比例把 (w, h) 缩到最长边不超过 max_edge，返回缩放后的 (w, h)。"""
     try:

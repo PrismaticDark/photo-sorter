@@ -96,7 +96,7 @@ Rectangle {
             wrapMode: Text.WrapAnywhere
             color: panel.entry.markState === "delete" ? Tokens.danger : Tokens.accent
             text: panel.entry.markState === "delete" ? (panel.entry.isLarge ? "待永久删除" : "待移入回收站")
-                : (panel.entry.mode === "move" ? "移动到　" : "复制到　") + (panel.entry.destDir || "未设置收藏目录")
+                : (panel.entry.mode === "move" ? "移动到　" : "复制到　") + (panel.entry.destDir || "未设置归档目录")
         }
         Row {
             width: parent.width

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import threading
 from typing import Any
 
@@ -243,6 +244,8 @@ class ProcessBridge(QObject):
     def _category_of_state(self, state: str) -> dict:
         """标记状态 -> 分类定义；不是收藏标记时返回空字典。"""
         cid = parse_fav(state)
+        if cid == "studio":
+            return {"id": cid, "name": "入选", "mode": "copy"}
         if cid is None:
             return {}
         return self._categories().get(cid, {})
@@ -569,6 +572,10 @@ class ProcessBridge(QObject):
                     # 保守按「复制保留原图」处理，绝不默认成 move 误删原图。
                     cat_name = self._fallback_category_name(cid)
                     mode = "copy"
+                if cid=="studio" and hasattr(self,"archive_subfolder"):
+                    subfolder=self.archive_subfolder(media_id)
+                    if subfolder:
+                        cat_name=os.path.join(cat_name,subfolder)
                 dest_dir = os.path.join(root, cat_name) if root else ""
                 plan["favorite"].append({
                     "path": path,
@@ -579,6 +586,7 @@ class ProcessBridge(QObject):
                     "isLarge": is_large,
                     "thumbUrl": thumb,
                     "destDir": dest_dir,
+                    "archiveRoot": root,
                     "destName": name,
                     "destFolder": cat_name,
                     "mode": mode,
@@ -599,6 +607,9 @@ class ProcessBridge(QObject):
                     "mediaId": media_id,
                 })
 
+        if getattr(model,"physical",False):
+            for entry in plan["delete"] + plan["favorite"]:
+                entry["sourceStamp"] = str(model._items[rows[entry["path"]]].get("_stamp"))
         plan["deleteCount"] = len(plan["delete"])
         plan["favoriteCount"] = len(plan["favorite"])
         plan["largeCount"] = len(plan["large"])
@@ -905,7 +916,7 @@ class ProcessBridge(QObject):
             return
         # 有收藏项但收藏根目录为空时，目标文件夹会缺失，直接前置拒绝
         if not self._favorite_root() and (self._plan.get("favorite") or []):
-            self._set_message("请先在设置 → 收藏 里指定收藏根目录")
+            self._set_message("请先指定归档目录（设置 → 存储与同步）" if hasattr(self, "archive_subfolder") else "请先在设置 → 收藏 里指定收藏根目录")
             return
 
         self._cancel_event = threading.Event()
@@ -1051,10 +1062,16 @@ class ProcessBridge(QObject):
             if cancel.is_set():
                 self._finish_cancelled()
                 return
-            if entry.get("mode") == "copy":
-                continue
             path = entry["path"]
             st = os.stat(path)
+            if entry.get("markState")=="fav:studio":
+                base=Path(entry["archiveRoot"]).resolve()
+                if not Path(entry["destDir"]).resolve().is_relative_to(base):
+                    raise ValueError("归档目标不在指定目录中")
+            if entry.get("sourceStamp") and entry["sourceStamp"] != str([st.st_size,st.st_mtime_ns,st.st_dev,st.st_ino]):
+                raise ValueError(f"文件已替换，请刷新后重新核对：{path}")
+            if entry.get("mode") == "copy":
+                continue
             if ((entry["size"] and st.st_size != entry["size"])
                     or (entry.get("mtime") and st.st_mtime != entry["mtime"])
                     or (st.st_size > limit and not entry["isLarge"])):
@@ -1297,9 +1314,9 @@ class ProcessBridge(QObject):
         self._set_stage("cancelled")
         if deleted > 0:
             msg = ("已取消处理；本次已删除 %d 个文件（不可撤销），其余文件未动；"
-                   "已复制到收藏目录的 %d 个文件被保留" % (deleted, copied))
+                   "已复制到归档目录的 %d 个文件被保留" % (deleted, copied))
         else:
-            msg = "已取消处理；源文件均未删除，已复制到收藏目录的文件被保留"
+            msg = "已取消处理；源文件均未删除，已复制到归档目录的文件被保留"
         self._set_message(msg)
         # 与成功收尾一致：把已经处理掉的文件的标记清掉，避免用户重新核对时
         # 再跑一遍、在收藏目录里生成「xxx (1).jpg」这类重复副本。

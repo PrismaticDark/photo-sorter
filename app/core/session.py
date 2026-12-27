@@ -69,29 +69,33 @@ class Session(QObject):
     def position(self, folder):
         return str(self.positions.get(_key(folder), "")) if folder else ""
 
-    def record(self, path, state):
+    def record(self, path, state, stamp=None):
         key = _key(path)
         if state:
             try:
-                st = os.stat(path)
-                self.marks[key] = [state, st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+                if stamp is None:
+                    st = os.stat(path)
+                    stamp = [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+                self.marks[key] = [state, *stamp]
             except OSError:
                 self.marks.pop(key, None)
         else:
             self.marks.pop(key, None)
         self.dirty()
 
-    def restore(self, path):
+    def restore(self, path, stamp=None):
         key = _key(path)
         record = self.marks.get(key)
         if not isinstance(record, list) or len(record) != 5:
             return ""
-        try:
-            st = os.stat(path)
-        except OSError:
-            return ""
+        if stamp is None:
+            try:
+                st = os.stat(path)
+                stamp = [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+            except OSError:
+                return ""
         state = record[0]
-        if (record[1:] == [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+        if (record[1:] == stamp
                 and (state in ("delete", "pending") or is_fav(state))):
             return state
         self.marks.pop(key, None)

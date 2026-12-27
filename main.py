@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtWidgets import QApplication
@@ -286,6 +287,85 @@ class Runtime:
             pass
 
 
+def _missing_optional() -> list:
+    """把缺失的可选依赖整理成 QML 可展示的列表（名称、影响、安装命令）。"""
+    try:
+        from app.core.deps import check_dependencies
+        report = check_dependencies()
+    except Exception:
+        return []
+    packages = {"rawpy": "rawpy", "pillow_heif": "pillow-heif",
+                "send2trash": "send2trash", "psutil": "psutil"}
+    items = []
+    for item in report.get("missing_optional") or []:
+        if not item:
+            continue
+        name = str(item[0])
+        desc = str(item[1]) if len(item) > 1 else ""
+        impact = str(item[2]) if len(item) > 2 else ""
+        package = packages.get(name, name.replace("_", "-"))
+        items.append(dict(name=name, package=package, desc=desc, impact=impact,
+                          install="pip install " + package))
+    return items
+
+
+def _hide_console_if_private() -> None:
+    """双击脚本启动时控制台只属于本进程，隐藏它避免黑窗常驻；在终端里运行则不动。"""
+    if sys.platform != "win32":
+        return
+    if os.environ.get("WT_SESSION") or os.environ.get("TERM_PROGRAM") or os.environ.get("TERM"):
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        buffer = (ctypes.c_uint32 * 8)()
+        count = int(kernel32.GetConsoleProcessList(buffer, 8))
+        if count != 1:
+            return
+        hwnd = kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)
+    except Exception:
+        pass
+
+
+def _make_splash():
+    """启动画面：在依赖检查和桥接对象创建期间先给用户一个可见状态。"""
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+        from PySide6.QtWidgets import QSplashScreen
+
+        pix = QPixmap(460, 240)
+        pix.fill(QColor("#101014"))
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor("#2a2d36"))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(0.5, 0.5, 459, 239, 16, 16)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#1562ce"))
+        p.drawRoundedRect(34, 34, 48, 48, 14, 14)
+        p.setFont(QFont("Microsoft YaHei UI", 22, QFont.Bold))
+        p.setPen(QColor("#ffffff"))
+        p.drawText(34, 34, 48, 48, Qt.AlignCenter, "S")
+        p.setFont(QFont("Microsoft YaHei UI", 17, QFont.Bold))
+        p.setPen(QColor("#f3f3f7"))
+        p.drawText(98, 34, 320, 28, Qt.AlignLeft | Qt.AlignVCenter, "图片筛选器")
+        p.setFont(QFont("Microsoft YaHei UI", 10))
+        p.setPen(QColor("#9aa3b2"))
+        p.drawText(98, 62, 320, 20, Qt.AlignLeft | Qt.AlignVCenter, "Sift · Photo Sorter")
+        p.end()
+        splash = QSplashScreen(pix)
+        splash.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.SplashScreen)
+        splash.show()
+        splash.showMessage("正在启动，请稍候…", Qt.AlignLeft | Qt.AlignBottom,
+                           QColor("#b4b9c6"))
+        return splash
+    except Exception:
+        return None
+
+
 def _check_dependencies() -> bool:
     """启动前依赖自检；返回 True 表示可以继续启动。
 
@@ -366,6 +446,9 @@ def main() -> int:
     # 必须用 QApplication（不是 QGuiApplication）：
     # 「选择文件夹」用的是 QtWidgets 的 QFileDialog，没有 QApplication 会直接失败。
     app = QApplication(sys.argv)
+    if "--classic" not in sys.argv:
+        from PySide6.QtQuickControls2 import QQuickStyle
+        QQuickStyle.setStyle("Basic")
     app.setApplicationName("图片查看器")
     if sys.platform.startswith("win"):
         try:
@@ -375,7 +458,14 @@ def main() -> int:
         except Exception:
             pass
 
+    splash = _make_splash()
+    _hide_console_if_private()
     runtime = Runtime()
+    runtime.missing_optional = _missing_optional()
+    if splash is not None:
+        splash.showMessage("正在载入界面…", Qt.AlignLeft | Qt.AlignBottom,
+                           QColor("#b4b9c6"))
+        app.processEvents()
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(QML_DIR))
@@ -386,10 +476,19 @@ def main() -> int:
     from app.bridge.icon_provider import SvgIconProvider
     engine.addImageProvider("icon", SvgIconProvider(QML_DIR / "glass" / "icons"))
 
-    engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
+    classic = "--classic" in sys.argv
+    if not classic:
+        from app.bridge.studio import Studio
+        studio = Studio(runtime)
+        engine.rootContext().setContextProperty("Studio", studio)
+        app.aboutToQuit.connect(studio.shutdown)
+    page = "Main.qml" if classic else "studio/StudioWindow.qml"
+    engine.load(QUrl.fromLocalFile(str(QML_DIR / page)))
     roots = engine.rootObjects()
     if not roots:
-        print("[main] 加载 Main.qml 失败", file=sys.stderr)
+        print(f"[main] 加载 {page} 失败", file=sys.stderr)
+        if splash is not None:
+            splash.close()
         runtime.shutdown()
         return 1
 
@@ -418,8 +517,12 @@ def main() -> int:
     runtime.attach(window)
 
     # 命令行参数：支持传入文件夹或单个媒体文件；显式给出路径时直接进入工作区
-    if len(sys.argv) > 1:
-        target = sys.argv[1]
+    args = [a for a in sys.argv[1:] if a != "--classic"]
+    if not classic:
+        studio.attach(window)
+        studio.open(args[0]) if args else studio.restore()
+    elif args:
+        target = args[0]
         if os.path.isdir(target):
             runtime.app_bridge.openWorkspace(target)
         elif not runtime.app_bridge.openPath(target):
@@ -434,6 +537,8 @@ def main() -> int:
                                      Qt.QueuedConnection,
                                      Q_ARG("QVariant", "canvas"))
 
+    if splash is not None:
+        splash.finish(window)
     app.aboutToQuit.connect(runtime.shutdown)
     code = app.exec()
     # 先销毁 QML 引擎：此时上下文属性还在，避免销毁期的「of null」报错

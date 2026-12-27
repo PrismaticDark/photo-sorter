@@ -25,17 +25,17 @@ if "!PY!"=="" (
 )
 
 REM ================= 依赖自检 =================
-REM 只把 PySide6 当必需；rawpy / pillow_heif / send2trash 等缺失只提示，不拦截启动。
-"%PY%" -c "import PySide6" >nul 2>&1
+REM 启动需要 PySide6、numpy、Pillow；rawpy / pillow_heif / send2trash 等缺失只提示，不拦截启动。
+"%PY%" -c "import PySide6, numpy, PIL" >nul 2>&1
 if errorlevel 1 (
-    echo 缺少必需依赖 PySide6，应用无法启动。
+    echo 请检查 PySide6、numpy、Pillow 是否已安装，应用无法启动。
     echo 请在同一个目录打开终端执行：pip install -r requirements.txt
     pause
     exit /b 1
 )
 
 set "OPT_MISSING="
-for %%m in (rawpy pillow_heif send2trash cv2 numpy PIL) do (
+for %%m in (rawpy pillow_heif send2trash cv2) do (
     "%PY%" -c "import %%m" >nul 2>&1
     if errorlevel 1 set "OPT_MISSING=!OPT_MISSING!,%%m"
 )

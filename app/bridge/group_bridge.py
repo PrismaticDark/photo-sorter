@@ -17,6 +17,7 @@ class GroupBridge(QObject):
     changed = Signal(str)
     hasRecordChanged = Signal()
     progressChanged = Signal()
+    summaryChanged = Signal()
     message = Signal(str)
     archiveReady = Signal("QVariantList")
     # 流式识别：每分析完一小批照片就发出当前的临时分组（[[mediaId...], ...]），
@@ -37,6 +38,7 @@ class GroupBridge(QObject):
         self._generation = 0
         self._progress = -1
         self._ready = False
+        self._summary = ""
         self.path = None
         self._returned.connect(self._finish, Qt.QueuedConnection)
         self._advanced.connect(self._advance, Qt.QueuedConnection)
@@ -50,12 +52,19 @@ class GroupBridge(QObject):
 
     progress = Property(int, lambda self: self._progress, notify=progressChanged)
     ready = Property(bool, lambda self: self._ready, notify=progressChanged)
+    summary = Property(str, lambda self: self._summary, notify=summaryChanged)
     canUndo = Property(bool, lambda self: bool(self._history), notify=changed)
     hasEdits = Property(bool, lambda self: bool(self.book.groups or self.book.excluded), notify=changed)
     snapshot = Property(str, lambda self: json.dumps(self.book.groups), notify=changed)
     # 是否已有本地识别/分组记录（以落盘日志是否存在为准：识别过但无相似组也算已有记录）
     hasRecord = Property(bool, lambda self: bool(self._ready and self.path is not None and self.path.exists()),
                          notify=hasRecordChanged)
+
+    def _set_summary(self, text):
+        text = str(text or "")
+        if text != self._summary:
+            self._summary = text
+            self.summaryChanged.emit()
 
     def invalidate(self):
         self._generation += 1
@@ -64,6 +73,7 @@ class GroupBridge(QObject):
         self._history.clear()
         self.book = GroupBook()
         self._files = {}
+        self._set_summary("")
         self.progressChanged.emit()
         self.hasRecordChanged.emit()
         self.changed.emit("reset")
@@ -93,6 +103,7 @@ class GroupBridge(QObject):
         if self._progress >= 0:
             self._generation += 1
             self._progress = -1
+            self._set_summary("已取消本次分析，原有分组保持不变")
             self.progressChanged.emit()
 
     @Slot(int, int)
@@ -125,6 +136,7 @@ class GroupBridge(QObject):
                 locked.update(group.get("ids", ()))
         self._generation += 1
         self._progress = 0
+        self._set_summary("正在分析 %d 张照片…（仅在本机）" % len(photos))
         self.progressChanged.emit()
         self._submit("physical" if physical else "auto", self._analyze,
                      self._generation, photos, locked, rank, order, stream)
@@ -212,6 +224,7 @@ class GroupBridge(QObject):
             return
         self._progress = -1
         if isinstance(result, Exception):
+            self._set_summary("分析失败，原有分组未改动：" + str(result))
             self.message.emit("分类失败，原日志未改动：" + str(result))
         elif kind == "restore":
             self.book, self._files = result
@@ -221,6 +234,7 @@ class GroupBridge(QObject):
         else:
             clusters, files, order = result
             if any(files.get(mid) != record for mid, record in self._files.items()):
+                self._set_summary("照片已发生变化，本次分析未应用")
                 self.message.emit("照片已发生变化，请刷新目录后重新识别")
             else:
                 self._files = files
@@ -228,8 +242,22 @@ class GroupBridge(QObject):
                 candidate.recognize(clusters, order)
                 if kind == "physical":
                     self.archiveReady.emit(candidate.groups)
+                    groups = len(candidate.groups)
+                    members = sum(len(g.get("ids", [])) for g in candidate.groups)
+                    self._set_summary("已分析 %d 张 · 找到 %d 组相似照片（共 %d 张）" % (len(order), groups, members)
+                                      if groups else "已分析 %d 张 · 未发现相似照片分组" % len(order))
                 else:
                     self._commit(candidate, "auto")
+                    if self.book is candidate:
+                        groups = len(candidate.groups)
+                        members = sum(len(g.get("ids", [])) for g in candidate.groups)
+                        if groups:
+                            self._set_summary("已分析 %d 张 · 发现 %d 组相似照片（共 %d 张）· 可撤销本次分组"
+                                              % (len(order), groups, members))
+                        else:
+                            self._set_summary("已分析 %d 张 · 未发现相似照片分组" % len(order))
+                    else:
+                        self._set_summary("分析完成，但结果未保存，原分组保持不变")
         self.progressChanged.emit()
 
     def _commit(self, candidate, action):
@@ -244,6 +272,10 @@ class GroupBridge(QObject):
             self._history.append(self.book)
             self._history = self._history[-20:]
         self.book = candidate
+        if action == "undo":
+            self._set_summary("已撤销上一次分组操作")
+        elif action != "auto":
+            self._set_summary("")
         self.changed.emit(action)
         self.hasRecordChanged.emit()
 

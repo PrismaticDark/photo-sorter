@@ -92,6 +92,7 @@ Item {
     signal sequenceRequested(var ids, bool compare)
     signal reviewRequested()
     property int markFilter: 0
+    property bool groupBarOpen: false
     readonly property var classifier: viewerBridge.classification
     readonly property var options: settingsBridge ? settingsBridge.classification : ({})
     readonly property bool virtual: options.storage === "virtual"
@@ -269,7 +270,7 @@ Item {
         }
         if (targetY < 0)
             targetY = keepY
-        let maxY = Math.max(0, view.contentHeight - view.height)
+        let maxY = root.scrollLimit(view)
         view.contentY = Math.max(0, Math.min(maxY, targetY))
         view.reportViewport()
     }
@@ -530,7 +531,14 @@ Item {
 
     // ------------------------------------------------------------ 尺寸
     readonly property int toolbarH: 52
-    readonly property int statusH: 46
+    // 照片可以滚到浮栏下方，最后一行仍能完整滚出浮栏。
+    readonly property int barClearance: 18 + statusBar.height + 10
+        + (selectionBar.shown ? selectionBar.height + 8 : 0)
+        + (favPickerVisible ? favPickerRow.height + 8 : 0)
+
+    function scrollLimit(view) {
+        return Math.max(0, view.contentHeight + view.bottomMargin - view.height)
+    }
 
     // ------------------------------------------------------------ 数据刷新
     function naturalKey(name) {
@@ -800,10 +808,10 @@ Item {
     function restoreScroll(y) {
         var target = Number(y) || 0;
         if (root.viewMode === 0) {
-            var maxY = Math.max(0, grid.contentHeight - grid.height);
+            var maxY = root.scrollLimit(grid);
             grid.contentY = Math.min(target, maxY);
         } else {
-            var maxL = Math.max(0, listView.contentHeight - listView.height);
+            var maxL = root.scrollLimit(listView);
             listView.contentY = Math.min(target, maxL);
         }
     }
@@ -1061,7 +1069,7 @@ Item {
         if (ids === null) {
             pendingMark = state
             markTargets = root.selectedIds()
-            scopeMenu.open()
+            scopeMenu.popupCenter()
         } else applyMark(state, ids)
     }
     function applyMark(state, ids) {
@@ -1730,6 +1738,25 @@ Item {
                 ToolTip.delay: 350
             }
 
+            // 收起分析工具后仍可直接退出照片组。
+            GlassButton {
+                visible: !root.groupBarOpen && (!!root.inside || !!root.expanded)
+                text: root.inside ? "返回工作区" : "收起照片组"
+                height: 28
+                fontSize: Tokens.fontLabel
+                horizontalPadding: 9
+                onClicked: Grouping.leave()
+            }
+            GlassButton {
+                objectName: "localAnalysisToggle"
+                text: "AI 分析"
+                trailingIcon: root.groupBarOpen ? "chevronUp" : "chevronDown"
+                height: 28
+                fontSize: Tokens.fontLabel
+                horizontalPadding: 9
+                onClicked: root.groupBarOpen = !root.groupBarOpen
+            }
+
             // 设置快捷按钮
             NavButton {
                 id: toolbarSettingsBtn
@@ -1746,9 +1773,17 @@ Item {
         id: groupBar
         anchors.top: toolbar.bottom
         anchors.left: parent.left; anchors.right: parent.right
-        anchors.margins: Tokens.spaceL; anchors.topMargin: 4
-        height: 38
+        anchors.leftMargin: Tokens.spaceL; anchors.rightMargin: Tokens.spaceL
+        height: root.groupBarOpen ? 42 : 0
+        enabled: root.groupBarOpen
+        visible: height > 0
+        clip: true
+        opacity: height / 42
+        Behavior on height {
+            NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
+        }
         Row {
+            id: groupControls
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8
             Rectangle {
@@ -1803,17 +1838,22 @@ Item {
                 enabled: root.classifier.progress < 0
                 onClicked: root.editGroup("merge", root.items.filter(m => root.selected[m.mediaId]).map(m => m.mediaId))
             }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.width > 860 && root.virtual
-                color: Tokens.textSecondary; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
-                text: root.inside ? "组内 · " + root.items.length + " 张" :
-                      root.classifier.progress >= 0 ? ("AI 识别中" +
-                          (root.streamGather && root.streamGroupCount ? " · 已聚 " + root.streamGroupCount + " 组" : "")) :
-                      root.groups.length ? root.groups.length + " 组" + (root.after && root.width > 1040 ? "    滚轮翻片 · 右键展开 · Alt + 右键管理" : "") : "仅在本机分析"
-            }
+        }
+        Text {
+            anchors.left: groupControls.right
+            anchors.right: groupTools.left
+            anchors.margins: 8
+            anchors.verticalCenter: parent.verticalCenter
+            visible: width > 48 && root.virtual
+            elide: Text.ElideRight
+            color: Tokens.textSecondary; font.family: Tokens.fontFamily; font.pixelSize: Tokens.fontLabel
+            text: root.inside ? "组内 · " + root.items.length + " 张" :
+                  root.classifier.progress >= 0 ? ("AI 识别中" +
+                      (root.streamGather && root.streamGroupCount ? " · 已聚 " + root.streamGroupCount + " 组" : "")) :
+                  root.groups.length ? root.groups.length + " 组" + (root.after && root.width > 1040 ? "    滚轮翻片 · 右键展开 · Alt + 右键管理" : "") : "仅在本机分析"
         }
         Row {
+            id: groupTools
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 6
             GlassButton {
                 visible: !root.virtual && root.canRestore
@@ -1838,22 +1878,42 @@ Item {
             }
         }
     }
-    Menu {
+    // 右键菜单：玻璃风浮层（原系统原生 Menu 与整体 UI 风格不符）。
+    // Esc 由 handleBack 的 activeDialog.cancel() 优先关闭菜单，选中项保持不变。
+    GlassMenu {
         id: groupMenu
-        property var group: root.membership[root.menuId]
-        MenuItem { text: "在查看器中打开"; onTriggered: root.groupRequested(root.menuId, groupMenu.group.ids, false) }
-        MenuItem { text: "双图对比"; enabled: !!groupMenu.group && groupMenu.group.ids.length > 1
-                   onTriggered: root.groupRequested(root.menuId, groupMenu.group.ids, true) }
-        MenuItem { text: "设为固定封面"; onTriggered: root.editGroup("cover", [root.menuId]) }
-        MenuItem { text: "将此照片移出组"; onTriggered: root.editGroup("remove", [root.menuId]) }
-        MenuItem { text: "解散整组"; onTriggered: root.editGroup("dissolve", [root.menuId]) }
+        items: {
+            var g = root.membership[root.menuId]
+            return [
+                { text: "在查看器中打开", icon: "image" },
+                { text: "双图对比", icon: "grid", enabled: !!g && g.ids.length > 1 },
+                { text: "设为固定封面", icon: "star" },
+                { text: "将此照片移出组", icon: "dismiss" },
+                { text: "解散整组", icon: "trash", danger: true, separatorBefore: true }
+            ]
+        }
+        onTriggered: function(index) {
+            var g = root.membership[root.menuId]
+            if (!g) return
+            if (index === 0) root.groupRequested(root.menuId, g.ids, false)
+            else if (index === 1) root.groupRequested(root.menuId, g.ids, true)
+            else if (index === 2) root.editGroup("cover", [root.menuId])
+            else if (index === 3) root.editGroup("remove", [root.menuId])
+            else if (index === 4) root.editGroup("dissolve", [root.menuId])
+        }
     }
-    Menu {
+    GlassMenu {
         id: scopeMenu
-        anchors.centerIn: parent
-        MenuItem { text: "仅标记当前显示的照片"; onTriggered: root.applyMark(root.pendingMark, root.markTargets) }
-        MenuItem { text: "标记整组（当前筛选内）"; onTriggered: root.applyMark(root.pendingMark, Grouping.range(root.markTargets, "group")) }
-        MenuItem { text: "取消" }
+        menuWidth: 232
+        items: [
+            { text: "仅标记当前显示的照片" },
+            { text: "标记整组（当前筛选内）" },
+            { text: "取消", separatorBefore: true }
+        ]
+        onTriggered: function(index) {
+            if (index === 0) root.applyMark(root.pendingMark, root.markTargets)
+            else if (index === 1) root.applyMark(root.pendingMark, Grouping.range(root.markTargets, "group"))
+        }
     }
     GlassDialog {
         id: clearDialog; z: 1100
@@ -1886,7 +1946,7 @@ Item {
 
     Rectangle {
         visible: root.floating && !!root.inside
-        anchors.top: groupBar.bottom; anchors.bottom: statusBar.top
+        anchors.top: groupBar.bottom; anchors.bottom: parent.bottom
         width: parent.width; color: Tokens.scrim
         MouseArea { anchors.fill: parent; onClicked: Grouping.leave() }
         GlassSurface {
@@ -1925,8 +1985,9 @@ Item {
         anchors.topMargin: root.floating && root.inside ? 38 : Tokens.spaceS
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: statusBar.top
+        anchors.bottom: parent.bottom
         anchors.bottomMargin: root.floating && root.inside ? 36 : 0
+        bottomMargin: root.barClearance
         anchors.leftMargin: root.floating && root.inside ? root.width * .1 : Tokens.spaceL
         anchors.rightMargin: anchors.leftMargin
         clip: true
@@ -2473,10 +2534,10 @@ Item {
     FrameAnimation {
         id: bandScrollAnim
         running: root.bandActive && Math.abs(root.bandAutoSpeed) > 1
-                 && grid.contentHeight > grid.height
+                 && root.scrollLimit(grid) > 0
         onTriggered: {
             var dt = Math.max(0.001, Math.min(0.05, frameTime));
-            var maxY = Math.max(0, grid.contentHeight - grid.height);
+            var maxY = root.scrollLimit(grid);
             var nextY = Math.max(0, Math.min(maxY, grid.contentY + root.bandAutoSpeed * dt));
             if (Math.abs(nextY - grid.contentY) > 0.01) {
                 grid.contentY = nextY;
@@ -2534,7 +2595,7 @@ Item {
         anchors.topMargin: root.floating && root.inside ? 38 : Tokens.spaceS
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: statusBar.top
+        anchors.bottom: parent.bottom
         anchors.bottomMargin: root.floating && root.inside ? 36 : 0
         anchors.leftMargin: root.floating && root.inside ? root.width * .1 : Tokens.spaceL
         anchors.rightMargin: anchors.leftMargin
@@ -2571,6 +2632,7 @@ Item {
         ListView {
             id: listView
             objectName: "listView"
+            bottomMargin: root.barClearance
             anchors.top: listHeader.bottom
             anchors.left: parent.left
             anchors.right: parent.right
@@ -2865,30 +2927,38 @@ Item {
         }
     }
 
-    Item {
+    component WorkspaceCapsule: LiquidCapsule {
+        backdrop: root.viewMode === 0 ? grid : listArea
+        captionPitch: root.viewMode === 0 ? root.cellH : 52
+        captionHeight: root.viewMode === 0 ? root.cellH - root.cellSize : 32
+        captionOffset: y - backdrop.y + (root.viewMode === 0
+            ? grid.contentY - grid.originY
+            : listView.contentY - listView.originY - listView.y + 10)
+    }
+
+    WorkspaceCapsule {
         id: selectionBar
+        readonly property bool shown: root.selectionCount > 0 || root.focusedFolder !== ""
         anchors.bottom: statusBar.top
         anchors.bottomMargin: Tokens.spaceS
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(730, parent.width - Tokens.spaceXL * 2)
-        height: 48
+        width: selectionActions.implicitWidth + 32
+        height: 50
         z: 6
-        visible: root.selectionCount > 0 || root.focusedFolder !== ""
-        enabled: visible && root.media && !root.media.loading
-
-        GlassSurface {
-            anchors.fill: parent
-            radius: Tokens.radiusL
-            backdrop: null
-            blurEnabled: false
-            flatColor: Tokens.surface
-            rimColor: Tokens.separator
-            elevation: 8
+        visible: shown
+        enabled: shown && root.media && !root.media.loading
+        onShownChanged: if (shown) selectionPop.restart()
+        NumberAnimation {
+            id: selectionPop
+            target: selectionBar; property: "scale"
+            from: 0.89; to: 1; duration: 340
+            easing.type: Easing.OutBack; easing.overshoot: 1.8
         }
 
         Row {
+            id: selectionActions
             anchors.centerIn: parent
-            spacing: Tokens.spaceS
+            spacing: 3
 
             Text {
                 text: root.selectionCount > 0 ? ("已选 " + root.selectionCount + " 项") : "已选 1 个文件夹"
@@ -2899,51 +2969,50 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
             }
 
-            GlassButton {
+            LiquidAction {
                 visible: root.selectionCount > 0
                 text: "标记待删除"
                 danger: true
-                fontSize: Tokens.fontData
+                glyph: "trash"
                 onClicked: root.batchMark("delete")
             }
-            GlassButton {
+            LiquidAction {
                 visible: root.focusedFolder !== "" && root.selectionCount === 0
                 text: "移入回收站"
                 danger: true
-                fontSize: Tokens.fontData
+                glyph: "trash"
                 onClicked: {
                     root.pendingTrashFolder = root.focusedFolder;
                     folderTrashDialog.visible = true;
                 }
             }
-            GlassButton {
+            LiquidAction {
                 visible: root.selectionCount > 0
                 text: "待定"
+                glyph: "pending"
                 onClicked: root.batchMark("pending")
             }
-            GlassButton {
+            LiquidAction {
                 visible: root.selectionCount === 2
                 text: "双图对比"
                 onClicked: root.sequenceRequested(root.browseIds().filter(function(id) {
                     return root.selected[id] === true;
                 }), true)
             }
-            GlassButton {
+            LiquidAction {
                 visible: root.selectionCount > 0
                 text: "标记收藏"
-                primary: true
-                fontSize: Tokens.fontData
+                active: true
+                glyph: "star"
                 onClicked: root.favPickerVisible = !root.favPickerVisible
             }
-            GlassButton {
+            LiquidAction {
                 visible: root.selectionCount > 0
                 text: "取消标记"
-                fontSize: Tokens.fontData
                 onClicked: root.batchMark("")
             }
-            GlassButton {
+            LiquidAction {
                 text: "清除选择"
-                fontSize: Tokens.fontData
                 onClicked: root.clearSelection()
             }
         }
@@ -2974,93 +3043,117 @@ Item {
         }
     }
 
-    Rectangle {
+    WorkspaceCapsule {
         id: statusBar
-        anchors.left: parent.left
-        anchors.right: parent.right
+        objectName: "workspaceBar"
+        anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        height: root.statusH
+        anchors.bottomMargin: 18
+        width: Math.min(748, parent.width - 176)
+        height: 64
+        z: 5
 
+        // 前缘先走，后缘追上。快速连续切换时从当前位置接续。
         Rectangle {
-            anchors.fill: parent
-            color: Tokens.surface
-            opacity: 0.94
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                height: 1
-                color: Tokens.separator
+            id: filterLens
+            readonly property real targetX: 6 + 94 * root.markFilter
+            property real front: targetX
+            property real tail: targetX
+            Behavior on front {
+                NumberAnimation { duration: 280; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
+            }
+            Behavior on tail {
+                NumberAnimation { duration: 390; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+            }
+            x: Math.max(2, Math.min(front, tail))
+            width: 94 + Math.abs(front - tail)
+            height: 52 - Math.min(6, Math.abs(front - tail) * 0.12)
+            anchors.verticalCenter: parent.verticalCenter
+            radius: height / 2
+            border.color: Tokens.dark ? "#55ffffff" : "#ecffffff"
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha(Tokens.accent, Tokens.dark ? 0.48 : 0.25) }
+                GradientStop { position: 0.65; color: Qt.alpha(Tokens.accent, Tokens.dark ? 0.23 : 0.12) }
+                GradientStop { position: 1; color: Qt.alpha(Tokens.accent, Tokens.dark ? 0.39 : 0.21) }
             }
         }
 
         Row {
             id: statusTools
-            anchors.left: parent.left
-            anchors.leftMargin: Tokens.spaceM
+            x: 6
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 5
             Repeater {
-                model: ["全部", "未标记", "待定 " + (root.media ? root.media.pendingCount : 0)]
-                delegate: GlassButton {
+                model: ["全部", "未标记", "待定"]
+                delegate: LiquidAction {
                     required property string modelData
                     required property int index
-                    text: modelData
-                    primary: root.markFilter === index
-                    horizontalPadding: 10
-                    fontSize: Tokens.fontData
+                    width: 94
+                    stacked: true
+                    glyph: ["grid", "unmarked", "pending"][index]
+                    text: modelData + (index === 2 && root.media ? " " + root.media.pendingCount : "")
+                    active: root.markFilter === index
+                    highlighted: false
                     onClicked: root.setMarkFilter(index)
                 }
             }
-            GlassButton {
+            Item {
+                width: 12; height: 52
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 1; height: 28; color: Tokens.separatorStrong
+                }
+            }
+            LiquidAction {
+                width: 94
+                stacked: true
+                glyph: "play"
                 text: "继续浏览"
                 enabled: root.items.length > 0
-                fontSize: Tokens.fontData
                 onClicked: {
                     var mid = viewerBridge.resumeId();
                     root.photoActivated(root.browseIds().indexOf(mid) < 0 ? root.items[0].mediaId : mid);
                 }
             }
-        }
-        Text {
-            anchors.left: statusTools.right
-            anchors.leftMargin: Tokens.spaceL
-            anchors.right: statusRight.left
-            anchors.rightMargin: Tokens.spaceM
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.currentPath
-            elide: Text.ElideMiddle
-            font.family: Tokens.fontMono
-            font.pixelSize: Tokens.fontMicro
-            color: Tokens.textTertiary
+            LiquidAction {
+                id: quickReview
+                width: 114
+                stacked: true
+                glyph: "review"
+                text: "核对清单 " + (root.media ? root.media.markedCount : 0)
+                active: enabled
+                enabled: root.media && !root.media.loading && root.media.markedCount > 0
+                onClicked: root.reviewRequested()
+            }
         }
 
-        GlassButton {
-            id: quickReview
+        Column {
+            anchors.left: statusTools.right
+            anchors.leftMargin: 16
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: 26
             anchors.verticalCenter: parent.verticalCenter
-            text: "核对清单  " + (root.media ? root.media.markedCount : 0)
-            primary: enabled
-            enabled: root.media && !root.media.loading && root.media.markedCount > 0
-            fontSize: Tokens.fontData
-            onClicked: root.reviewRequested()
-        }
-        Text {
-            id: statusRight
-            anchors.right: quickReview.left
-            anchors.rightMargin: Tokens.spaceL
-            anchors.verticalCenter: parent.verticalCenter
-            text: "共 " + root.displayItems.length + " 项"
-                  + (root.folderShownCount > 0
-                     ? ("（含 " + root.folderShownCount + " 个文件夹 · " + root.items.length + " 张图片）")
-                     : "")
-                  + " · 已选 " + root.selectionCount
-                  + (root.focusedFolder !== "" ? " · 已选 1 个文件夹" : "")
-                  + ""
-            font.family: Tokens.fontMono
-            font.pixelSize: Tokens.fontMicro
-            color: Tokens.textSecondary
+            spacing: 3
+            Text {
+                width: parent.width
+                text: "共 " + root.displayItems.length + " 项"
+                      + (root.folderShownCount ? " · " + root.folderShownCount + " 个文件夹 · " + root.items.length + " 张图片" : "")
+                      + (root.selectionCount ? " · 已选 " + root.selectionCount : "")
+                      + (root.focusedFolder !== "" ? " · 已选 1 个文件夹" : "")
+                elide: Text.ElideRight
+                font.family: Tokens.fontFamily
+                font.pixelSize: Tokens.fontLabel
+                font.weight: Font.DemiBold
+                color: Tokens.textPrimary
+            }
+            Text {
+                width: parent.width
+                text: root.currentPath
+                elide: Text.ElideMiddle
+                font.family: Tokens.fontFamily
+                font.pixelSize: Tokens.fontData
+                color: Tokens.textPrimary
+                opacity: 0.8
+            }
         }
     }
 

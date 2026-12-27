@@ -7,4 +7,5 @@ ViewerTopBar 1.0 ViewerTopBar.qml
 ViewerBottomBar 1.0 ViewerBottomBar.qml
 ViewerToast 1.0 ViewerToast.qml
 PixelPane 1.0 PixelPane.qml
+Grade 1.0 Grade.qml
 Filmstrip 1.0 Filmstrip.qml

@@ -31,6 +31,8 @@ Item {
         case "folder": return "folder";
         case "openFolder": return "openfolder";
         case "grid": return "grid";
+        case "unmarked": return "unmarked";
+        case "pending": return "pending";
         case "image":
         case "viewer": return "image";
         case "review":

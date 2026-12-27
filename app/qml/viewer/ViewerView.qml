@@ -141,6 +141,7 @@ Item {
 
     // -------------------------------------------------------------- 舞台背景
     Rectangle {
+        id: stageBackground
         anchors.fill: parent
         color: Tokens.bg
         Rectangle {
@@ -564,8 +565,9 @@ Item {
         bridge: root.bridge
     }
     ViewerBottomBar {
-        visible: root.controlsShown
+        visible: root.controlsShown && !root.isEmpty
         id: bottomBar
+        backdrop: root.fullscreen ? stage : stageBackground
         opacity: root.barReveal
         transform: Translate { y: 16 * (1 - root.barReveal) }
         anchors.left: parent.left

@@ -185,8 +185,8 @@ Item {
         Tool { text: "圆环"; primary: !root.detail && !root.comparing; onClicked: root.action("ring") }
         Tool { text: "单张"; primary: root.detail && !root.comparing; onClicked: root.action("detail") }
         Tool {
-            width: 56
-            text: "100%"
+            width: 72
+            text: "实际像素"
             enabled: root.info.kind !== "video"
             primary: root.nativePixels
             onClicked: root.action("pixels")
@@ -204,7 +204,7 @@ Item {
         Tool {
             width: 72
             enabled: root.isZoomed || root.nativePixels
-            text: "适应窗口"
+            text: "适合窗口"
             onClicked: root.resetZoomRequested()
         }
 

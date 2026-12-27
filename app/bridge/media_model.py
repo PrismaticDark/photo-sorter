@@ -225,17 +225,36 @@ def _blank_item(media_id: int, path: str) -> dict:
     }
 
 
-def _list_job(folder: str, cancel: threading.Event) -> tuple:
+def _list_job(folder: str, cancel: threading.Event, physical=False, flat=False) -> tuple:
     """引擎任务：列出一个文件夹里的媒体路径（不 probe）。"""
     if not folder:
         return ("listed", [], 0)
     try:
         paths = list_media(folder, cancel=cancel)
+        if flat:
+            from app.core.scanner import scan_tree
+            tree = scan_tree(folder, cancel=cancel)
+            queue = list(tree.children) if tree else []
+            while queue and not cancel.is_set():
+                child = queue.pop()
+                paths.extend(list_media(child.path, cancel=cancel))
+                queue.extend(child.children)
     except Exception as exc:  # noqa: BLE001
         return ("failed", str(exc), 0)
     if cancel.is_set():
         return None
     paths = list(paths)
+    if physical:
+        # The studio folds pairs in its projection only. Review always sees both files.
+        from app.core.library import identity
+        entries = {}
+        for p in paths:
+            if cancel.is_set():
+                return None
+            stamp = identity(p)
+            if stamp:
+                entries[p] = stamp
+        return ("listed", entries, 0)
     # 同名的 JPG + RAW 是同一张照片：只留 JPG 一行，否则照片墙上一模一样的
     # 图出现两格，选中、标记、清理都要点两遍（RAW 由 pair_raw 一起带走）。
     try:
@@ -272,6 +291,7 @@ def _probe_job(path: str, cancel: threading.Event) -> dict | None:
             "shotTime": 0.0,
             "mtime": 0.0,
         }
+    from app.core.metadata import details
     return {
         "path": info.path,
         "name": info.name,
@@ -284,6 +304,7 @@ def _probe_job(path: str, cancel: threading.Event) -> dict | None:
         "shotTime": float(info.shot_time),
         # 没有 EXIF 拍摄时间的照片，界面用文件修改时间兜底
         "mtime": float(getattr(info, "mtime", 0.0) or 0.0),
+        **details(info.path, info.kind),
     }
 
 
@@ -408,6 +429,8 @@ class MediaModel(QAbstractListModel):
         self._loading = False
         self._marks: dict[str, str] = {}  # 文件路径 -> 标记状态（跨文件夹 / 刷新保留）
         self.session = None
+        self.physical = False
+        self.flat = False
         self._marked_rows: dict[int, str] = {}
         self._pending_count = 0
         self._uris: dict[int, str] = {}
@@ -924,7 +947,7 @@ class MediaModel(QAbstractListModel):
 
         # 悬停预热走 P2 泳道（挂起时让路给视口缩略图），按目标路径去重
         self._submit_task(
-            _preload_job, (target,),
+            list_media if self.physical else _preload_job, (target,),
             lane=Priority.PREFETCH, order=0.0,
             use_channel=False,
             on_done=_ok, on_drop=_fail, on_error=lambda exc: _fail(),
@@ -974,6 +997,9 @@ class MediaModel(QAbstractListModel):
         for path in paths:
             media_id = self._next_media_id()
             item = _blank_item(media_id, path)
+            stamp = self._folder_cache.get(folder, {}).get("stamps", {}).get(path)
+            if stamp:
+                item.update(_stamp=stamp, size=stamp[0], mtime=stamp[1] / 1e9)
             meta = meta_map.get(str(path))
             if isinstance(meta, dict) and meta:
                 keep_id = item["mediaId"]
@@ -984,7 +1010,7 @@ class MediaModel(QAbstractListModel):
                 item["thumbReady"] = False
                 item["thumbSize"] = 0
             if self.session is not None:
-                state = self.session.restore(path) if self.session.marks else ""
+                state = self.session.restore(path, stamp) if self.session.marks else ""
             else:
                 state = self._marks.get(self._mark_key(path), "") if self._marks else ""
             if state:
@@ -1057,7 +1083,7 @@ class MediaModel(QAbstractListModel):
 
         # 命中文件夹快照缓存：同步回填路径 + 已 probe 的元信息，秒开不闪空；
         # 随后仍在后台重新列一次目录（检测文件增删），内容没变就什么都不动。
-        cached = self._folder_cache.get(folder)
+        cached = None if self.physical else self._folder_cache.get(folder)
         if cached and cached.get("paths"):
             self._cache_store_entry(folder)
             self._folder = folder
@@ -1095,7 +1121,7 @@ class MediaModel(QAbstractListModel):
                 self.listFailed.emit(result[1], gen)
 
         self._submit_task(
-            _list_job, (folder, cancel),
+            _list_job, (folder, cancel, self.physical, self.flat),
             lane=Priority.CURRENT, order=-1.0,
             on_done=_ok,
             on_drop=self._finish_pending,
@@ -1585,7 +1611,7 @@ class MediaModel(QAbstractListModel):
         else:
             self._marked_rows.pop(idx, None)
         if self.session is not None:
-            self.session.record(item["path"], state)
+            self.session.record(item["path"], state, item.get("_stamp"))
         else:
             key = self._mark_key(item["path"])
             if state:
@@ -1722,11 +1748,17 @@ class MediaModel(QAbstractListModel):
         if self._listed_generation == int(generation):
             return
         self._listed_generation = int(generation)
-        items = [str(p) for p in (paths if isinstance(paths, (list, tuple)) else [])]
+        stamps = paths if isinstance(paths, dict) else {}
+        items = [str(p) for p in (paths if isinstance(paths, (list, tuple, dict)) else [])]
         # 更新文件夹快照缓存（路径列表 + 保留仍在列表里的元信息）
         folder = self._folder
         entry = self._cache_store_entry(folder) if folder else None
         if entry is not None:
+            if self.physical:
+                previous = entry.get("stamps", {})
+                entry["meta"] = {p: m for p, m in entry["meta"].items()
+                                 if p in stamps and previous.get(p) == stamps[p]}
+                entry["stamps"] = stamps
             entry["paths"] = items
             path_set = set(items)
             meta = entry.get("meta") or {}
@@ -1741,7 +1773,7 @@ class MediaModel(QAbstractListModel):
             return
 
         current_paths = [str(it.get("path", "")) for it in self._items]
-        if current_paths == items:
+        if current_paths == items and not self.physical:
             # 命中缓存后的静默刷新：目录内容没变，保持当前列表 /
             # 已加载的缩略图与滚动位置，什么都不用重建；只补还没 probe 完的行。
             was_loading = self._get_loading()
@@ -1809,6 +1841,10 @@ class MediaModel(QAbstractListModel):
         idx = int(index)
         if not (0 <= idx < len(self._items)) or not isinstance(payload, dict):
             return
+        if self.physical and self._items[idx].get("_stamp"):
+            stamp = self._items[idx]["_stamp"]
+            if payload.get("size") != stamp[0]:
+                return
         self._items[idx].update(payload)
         self._items[idx]["_probed"] = True
         # 顺手写进文件夹快照缓存：下次再进这个文件夹连 probe 都省了

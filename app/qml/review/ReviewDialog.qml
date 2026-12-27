@@ -103,24 +103,27 @@ Item {
     readonly property string workSummary: {
         var parts = [];
         if (deleteCount > 0) parts.push("待删除 " + deleteCount);
-        if (hasFavorites) parts.push("待收藏 " + favoriteCount);
+        if (hasFavorites) parts.push("待归档 " + favoriteCount);
         return parts.join("，");
     }
     readonly property string step2Title: hasDeletes
         ? "第 2 步 · 我确认删除这些文件"
-        : "第 2 步 · 我确认整理这些收藏"
+        : "第 2 步 · 我确认" + favVerb + "这些入选照片"
     readonly property string step2Detail: {
         var parts = [];
         if (hasDeletes) parts.push("移入回收站 " + recycleCount + " 项 · 永久删除 " + permanentCount + " 项");
-        if (hasFavorites) parts.push("收藏 " + favoriteCount + " 项（" + formatSize(favoriteBytes) + "）整理到收藏目录");
+        if (hasFavorites) parts.push("入选照片 " + favoriteCount + " 项（" + formatSize(favoriteBytes) + "）：" + favModeText);
         return parts.join("　·　");
     }
     readonly property string step3Title: hasDeletes
         ? "第 3 步 · 我明白删除后无法恢复"
-        : "第 3 步 · 我确认复制这些收藏"
-    readonly property string step3Body: hasDeletes
-        ? "回收站里的文件还能恢复；超过阈值的大文件会被永久删除，无法找回。"
-        : "文件会复制到收藏目录，原文件保留在原目录。"
+        : "第 3 步 · 我确认" + favVerb + "这些入选照片"
+    readonly property string step3Body: {
+        if (hasDeletes)
+            return "回收站里的文件还能恢复；超过阈值的大文件会被永久删除，无法找回。"
+                   + (hasFavorites ? " 入选照片：" + favBody : "");
+        return favBody;
+    }
 
     // 第 3 步的执行按钮文案（保证任何清单都至少有且只有一个执行入口）
     readonly property string step3ActionText: {
@@ -129,13 +132,53 @@ Item {
         if (recycleCount > 0)
             return "移入回收站（" + recycleCount + "）";
         if (favoriteCount > 0)
-            return "整理收藏（" + favoriteCount + "）";
+            return favVerb + "入选照片（" + favoriteCount + "）";
         return "";
     }
 
     readonly property var deleteEntries: plan && plan.delete ? plan.delete : []
     readonly property var favoriteEntries: plan && plan.favorite ? plan.favorite : []
     readonly property var largeEntries: plan && plan.large ? plan.large : []
+
+    // 归档动作以每项的复制/移动模式为准，各步使用同一套动作词与目标路径。
+    readonly property var favoriteModes: {
+        var copy = 0, move = 0;
+        for (var i = 0; i < favoriteEntries.length; ++i) {
+            if (String((favoriteEntries[i] || {}).mode || "copy") === "move") move += 1;
+            else copy += 1;
+        }
+        return { copy: copy, move: move };
+    }
+    readonly property string favAction: (favoriteModes.copy > 0 && favoriteModes.move > 0)
+        ? "mixed" : (favoriteModes.move > 0 ? "move" : "copy")
+    readonly property string favVerb: favAction === "mixed" ? "整理" : favAction === "move" ? "移动" : "复制"
+    readonly property string favModeText: favAction === "mixed"
+        ? "复制 " + favoriteModes.copy + " 项（保留原文件）与移动 " + favoriteModes.move + " 项（校验通过后删除原文件）"
+        : favAction === "move"
+        ? "移动归档（先复制并校验，通过后删除原文件）"
+        : "复制归档（保留原文件）"
+    readonly property string favBody: favAction === "mixed"
+        ? "复制项会保留原文件；移动项在复制并校验通过后删除原文件。"
+        : favAction === "move"
+        ? "文件会移动到归档目录：先复制并校验，通过后删除原文件。"
+        : "文件会复制到归档目录，原文件保留在原目录。"
+    readonly property var favoriteTargets: {
+        var seen = {}, out = [];
+        for (var i = 0; i < favoriteEntries.length; ++i) {
+            var e = favoriteEntries[i] || {};
+            var p = String(e.destDir || e.archiveRoot || "");
+            if (!p) continue;
+            if (!seen[p]) { seen[p] = true; out.push(p); }
+        }
+        return out;
+    }
+    readonly property string favTargetText: {
+        var list = favoriteTargets;
+        if (!list.length) return "";
+        var text = list.slice(0, 3).join("\n");
+        if (list.length > 3) text += "\n… 共 " + list.length + " 个目标文件夹";
+        return text;
+    }
 
     // 按清单大小 + 阈值算回收站 / 永久删除数量（plan 变化时重算）
     readonly property var delStats: computeStats()
@@ -156,12 +199,12 @@ Item {
                              hint: "超 " + (limitText || "阈值"), tone: "warn" });
         }
         if (hasFavorites)
-            tiles.push({ label: "待收藏", value: String(favoriteCount), hint: "", tone: "mark" });
+            tiles.push({ label: "待归档", value: String(favoriteCount), hint: "", tone: "mark" });
         if (hasDeletes)
             tiles.push({ label: "删除合计", value: formatSize(delStats.bytes),
                          hint: recycleCount > 0 ? ("回收站 " + recycleCount) : "", tone: "normal" });
         else
-            tiles.push({ label: "收藏合计", value: formatSize(favoriteBytes),
+            tiles.push({ label: "归档合计", value: formatSize(favoriteBytes),
                          hint: favoriteCount > 0 ? ("共 " + favoriteCount + " 项") : "", tone: "normal" });
         return tiles;
     }
@@ -429,7 +472,7 @@ Item {
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: "在照片工作区框选后标记「待删除」或「收藏」，回这里统一核对"
+                                text: "在照片工作区框选后标记「排除」或「入选」，回这里统一核对"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
                                 color: Tokens.textSecondary
@@ -454,7 +497,7 @@ Item {
                         onHoverPhoto: mid => root.hoverId = mid
                         onPreviewRequested: mid => root.openPreview(mid, false)
                         width: sections.width
-                        title: "待收藏"
+                        title: "待归档"
                         subtitle: "复制会保留原文件，移动会在校验通过后删除原文件"
                         entries: root.favoriteEntries
                         showDest: true
@@ -469,7 +512,7 @@ Item {
                         width: sections.width
                         visible: root.hasLarge
                         title: "大文件"
-                        subtitle: "超过阈值的文件需要单独授权，复制收藏会保留原文件"
+                        subtitle: "超过阈值的文件需要单独授权，复制入选照片会保留原文件"
                         entries: root.largeEntries
                         warn: root.hasLarge
                         onUnmarkRequested: function (path) {
@@ -680,6 +723,15 @@ Item {
                                 color: (root.hasDeletes && root.permanentCount > 0)
                                        ? Tokens.warning : Tokens.textSecondary
                             }
+                            Text {
+                                visible: root.hasFavorites && root.favTargetText !== ""
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "归档目标：\n" + root.favTargetText
+                                font.family: Tokens.fontMono
+                                font.pixelSize: Tokens.fontData
+                                color: Tokens.textSecondary
+                            }
                         }
 
                         Row {
@@ -836,7 +888,7 @@ Item {
                         }
                         GlassButton {
                             visible: root.step === 2
-                            text: root.hasDeletes ? "我确认删除这些文件" : "我确认整理这些收藏"
+                            text: root.hasDeletes ? "我确认删除这些文件" : "我确认整理这些入选照片"
                             danger: root.hasDeletes
                             enabled: !root.running && (!root.hasLarge
                                                        || (root.bridge && root.bridge.largeApproved))
@@ -935,7 +987,7 @@ Item {
                         width: parent.width
                         wrapMode: Text.WordWrap
                         text: "合计 " + root.previewBytesText + "。"
-                              + (root.hasFavorites ? "移动收藏前会再次检查副本。" : "")
+                              + (root.hasFavorites ? "移动入选照片前会再次检查副本。" : "")
                         font.family: Tokens.fontFamily
                         font.pixelSize: Tokens.fontFootnote
                         color: Tokens.textSecondary

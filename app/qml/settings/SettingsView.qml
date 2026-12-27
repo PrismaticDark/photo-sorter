@@ -187,6 +187,7 @@ Item {
                 required property int index
                 width: nav.width
                 height: root.navHeight
+                visible: typeof Studio === "undefined" || index === 2 || index === 5
                 readonly property bool active: root.currentIndex === index
 
                 HoverHandler { id: navHover }
@@ -1109,7 +1110,7 @@ Item {
                             Text {
                                 id: aboutText
                                 width: parent.width
-                                text: "图片查看器"
+                                text: "图片筛选器 · Sift"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontCallout
                                 font.weight: Font.DemiBold
@@ -1117,13 +1118,27 @@ Item {
                             }
 
                             Text {
+                                id: aboutVersion
+                                width: parent.width
+                                text: "版本 2.1.0"
+                                font.family: Tokens.fontFamily
+                                font.pixelSize: Tokens.fontFootnote
+                                color: Tokens.textTertiary
+                            }
+
+                            Text {
                                 id: aboutSub
                                 width: parent.width
-                                text: "PySide6 + QML 本地图片查看器。配置保存在用户目录下的 .photo_viewer/config.json，随时可以恢复默认。"
+                                text: "PySide6 + QML 本地照片筛选与调色工具。配置保存在用户目录下的 .photo_viewer/config.json，随时可以恢复默认。"
                                 wrapMode: Text.WordWrap
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
                                 color: Tokens.textSecondary
+                            }
+
+                            GlassButton {
+                                text: "反馈问题（GitHub）"
+                                onClicked: Qt.openUrlExternally("https://github.com/PrismaticDark/photo-sorter/issues")
                             }
 
                             GlassButton {

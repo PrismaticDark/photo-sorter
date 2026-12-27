@@ -3,6 +3,8 @@ module glass
 singleton Tokens 1.0 Tokens.qml
 
 GlassSurface 1.0 GlassSurface.qml
+LiquidCapsule 1.0 LiquidCapsule.qml
+LiquidAction 1.0 LiquidAction.qml
 GlassButton 1.0 GlassButton.qml
 GlassSlider 1.0 GlassSlider.qml
 GlassChip 1.0 GlassChip.qml
@@ -11,5 +13,6 @@ GlassSwitch 1.0 GlassSwitch.qml
 GlassCheck 1.0 GlassCheck.qml
 GlassScrollBar 1.0 GlassScrollBar.qml
 GlassDialog 1.0 GlassDialog.qml
+GlassMenu 1.0 GlassMenu.qml
 GlassProgress 1.0 GlassProgress.qml
 AppIcon 1.0 AppIcon.qml

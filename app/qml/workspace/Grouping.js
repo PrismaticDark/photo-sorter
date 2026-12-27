@@ -181,9 +181,7 @@ function leave(immediate) {
 
 function menu(entry, x, y) {
     root.menuId = entry.mediaId
-    groupMenu.x = Math.max(6, Math.min(x, root.width - groupMenu.width - 8))
-    groupMenu.y = Math.max(6, Math.min(y, root.height - groupMenu.implicitHeight - 8))
-    groupMenu.open()
+    groupMenu.popup(x, y)
 }
 
 function range(ids, scope) {
