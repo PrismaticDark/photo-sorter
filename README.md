@@ -6,7 +6,21 @@
 [![License](https://img.shields.io/badge/license-MITNC--1.1-orange.svg)](LICENSE)
 
 本地照片筛选器默认打开新版图库。双击 **启动.bat**，把文件夹拖进窗口，或按 `Ctrl+Shift+O` 打开目录。安装依赖可运行 `python -m pip install -r requirements.txt`。
+## 设计参考与项目声明
 
+本项目的部分 GUI 界面设计灵感来源于
+[Sift](https://github.com/kinyokun/sift)，感谢原作者提供的设计灵感。
+
+本项目仅参考了其公开展示的部分界面设计及交互理念，
+未使用、复制或移植原项目的源代码。
+
+本项目采用纯 Python 独立开发，与原项目采用不同的技术架构及实现方式。
+包括但不限于图片加载引擎、Log 格式显影处理及其他核心功能，
+均由本项目独立实现。
+
+本项目与 Sift 项目及其开发团队不存在隶属、合作或官方关联。
+
+如有任何知识产权相关问题，欢迎通过 Issues 联系作者。
 ## 新版选片
 
 | 操作 | 默认快捷键与行为 |
