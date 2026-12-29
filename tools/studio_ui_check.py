@@ -180,6 +180,12 @@ def check():
         assert window.property("modal")==name, name
         if name=="settings":
             bridge = runtime.settings_bridge
+            from app.core.config import Config
+            slider = visible_items("glassClaritySlider")[0]
+            for clarity in (0, 100, 82):
+                bridge.setGlassClarity(clarity)
+                assert slider.property("value") == clarity
+                assert Config().glass_clarity == clarity
             hit("theme_violet")
             assert bridge.theme=="violet" and window.property("accent").name()=="#6054c7"
             for mode,night in [(1,False),(2,True)]:

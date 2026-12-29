@@ -55,7 +55,7 @@ Item {
         let extend=key.startsWith("Shift+")
         if(extend)key=key.slice(6)
         let i=Math.max(0,grid.model.indexOf(ui.st.focus))
-        let page=grid.cols*Math.max(1,Math.floor(grid.height/grid.cellHeight))
+        let page=grid.cols*Math.max(1,Math.floor((grid.height-grid.dockSpace)/grid.cellHeight))
         let targets={Left:i-1,Right:i+1,Up:i-grid.cols,Down:i+grid.cols,
                      Home:0,End:grid.count-1,PgUp:i-page,PgDown:i+page}
         if(targets[key]!==undefined)Studio.moveGrid(targets[key],extend)
@@ -245,10 +245,12 @@ Item {
             anchors.horizontalCenter:parent.horizontalCenter
             width:grid.cellWidth*grid.cols
             y:viewTools.y+viewTools.height
-            height:Math.max(1,dock.y-y-(dock.visible?10:0))
+            height:Math.max(1,parent.height-y)
             enabled:lib.ready
             GridView {
                 id:grid;objectName:"photoGrid";anchors.fill:parent
+                readonly property int dockSpace:dock.visible ? dock.height+26 : 0
+                footer:Item {width:grid.width;height:grid.dockSpace}
                 // Burst metadata can replace the entire list while cached delegates are incubating.
                 model:Studio.grid;clip:true;cacheBuffer:0;reuseItems:false
                 visible:lib.ready && count>0
@@ -266,7 +268,12 @@ Item {
                 function reveal(mid){
                     if(!visible)return
                     let i=model.indexOf(mid)
-                    if(i>=0)positionViewAtIndex(i,GridView.Contain)
+                    if(i<0)return
+                    positionViewAtIndex(i,GridView.Contain)
+                    // Keep keyboard navigation above the floating controls.
+                    const edge=originY+(Math.floor(i/cols)+1)*cellHeight
+                    if(edge>contentY+height-dockSpace)
+                        contentY=edge-height+dockSpace
                 }
                 onContentYChanged:Qt.callLater(report)
                 onModelChanged:Qt.callLater(report)
@@ -342,6 +349,10 @@ Item {
         }
         SelectionBar {
             id:dock;objectName:"batchPill"
+            backdrop:viewport
+            captionPitch:grid.cellHeight
+            captionOffset:grid.contentY-grid.originY+y-viewport.y
+            captionHeight:38
             anchors.horizontalCenter:parent.horizontalCenter
             y:parent.height-height-16;width:viewport.width-2*lib.tileInset
             visible:lib.ready && (grid.count>0||ui.st.hiddenSelected>0)

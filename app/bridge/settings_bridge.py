@@ -589,6 +589,17 @@ class SettingsBridge(QObject):
     lightTone = Property(int, lambda self: getattr(self._config, "light_tone", 50), notify=settingsChanged)
     darkTone = Property(int, lambda self: getattr(self._config, "dark_tone", 50), notify=settingsChanged)
 
+    glassClarity = Property(int, lambda self: getattr(self._config, "glass_clarity", 82), notify=settingsChanged)
+
+    @Slot(int)
+    def setGlassClarity(self, value):
+        value = max(0, min(100, value))
+        if self._config is None or self._config.glass_clarity == value:
+            return
+        self._config.glass_clarity = value
+        self._save()
+        self.settingsChanged.emit()
+
     @Slot(bool, int)
     def setTone(self, dark, value):
         if self._config is None:

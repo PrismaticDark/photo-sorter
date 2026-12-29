@@ -293,6 +293,7 @@ ApplicationWindow {
     Component.onCompleted:{
         Studio.setGpu(gpu)
         Tokens.themeName=Qt.binding(() => settingsBridge.theme)
+        Tokens.glassClarity=Qt.binding(() => settingsBridge.glassClarity)
         Tokens.lightTone=Qt.binding(() => settingsBridge.lightTone)
         Tokens.darkTone=Qt.binding(() => settingsBridge.darkTone)
         Tokens.appearanceMode=Qt.binding(() => ui.dark ? "dark" : "light")

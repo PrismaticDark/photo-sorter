@@ -220,7 +220,7 @@ Item {
         y: top.y+top.height
         width: room.width - (room.editing ? 300 : room.chrome && !room.ringMode && ui.o.info ? inspector.width : 0)
         height: room.height - y - (room.editing ? 63
-                                   : bottom.height + bottom.anchors.bottomMargin + (film.visible ? film.height : 0))
+                                   : shelf.height + (film.visible ? film.height : 0))
         readonly property int cols: ui.v.slots.length === 4 ? 2 : Math.max(1,ui.v.slots.length)
         readonly property int rows: ui.v.slots.length === 4 ? 2 : 1
         ViewerRing {
@@ -464,26 +464,32 @@ Item {
                 }
             }
         }
-        Repeater {
-            model: room.single ? 2 : 0
-            Btn {
-                required property int index
-                visible: room.chrome
-                enabled: index ? ui.v.index+1 < ui.st.visible : ui.v.index > 0
-                x: index ? canvas.width-width-10 : 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 38; height: 42; radius: 8
-                color: "#c71b1f25"; border.color: "#52ffffff"
-                icon: index ? "chevronright" : "chevronleft"
-                tip: room.hint(index ? "next" : "prev")
-                onHit: Studio.step(index ? 1 : -1)
+    }
+
+    Repeater {
+        model: room.single ? 2 : 0
+        LiquidCapsule {
+            id: arrow
+            required property int index
+            backdrop: canvas
+            visible: room.chrome
+            enabled: index ? ui.v.index+1 < ui.st.visible : ui.v.index > 0
+            opacity: enabled ? 1 : .42
+            width: 42; height: width
+            x: index ? canvas.width-width-14 : 14
+            y: canvas.y + Math.round((canvas.height-height)/2)
+            PillButton {
+                anchors.fill: parent
+                icon: arrow.index ? "chevronright" : "chevronleft"
+                tip: room.hint(arrow.index ? "next" : "prev")
+                onHit: Studio.step(arrow.index ? 1 : -1)
             }
         }
     }
 
     RoomFilmstrip {
         id: film
-        y: bottom.y-height
+        y: shelf.y-height
         width: canvas.width
         visible: ui.o.strip && room.chrome && (!room.ringMode || ui.cur.stack > 1)
         onComposeRequested: anchor => {
@@ -492,23 +498,30 @@ Item {
         }
     }
     Rectangle {
+        id: shelf
+        visible: room.chrome
+        anchors.bottom: parent.bottom
+        width: canvas.width
+        height: bottom.height + 2*bottom.anchors.bottomMargin
+        gradient: Gradient {
+            GradientStop { position: 0; color: canvas.color }
+            GradientStop { position: 1; color: Qt.tint(canvas.color,Qt.alpha(ui.accent,.12)) }
+        }
+    }
+    LiquidCapsule {
         id: bottom
+        backdrop: shelf
         visible: room.chrome
         anchors.bottom: parent.bottom
         objectName: "detailActions"
         x: Math.round((canvas.width-width)/2)
-        clip: true
-        anchors.bottomMargin: room.ringMode ? 16 : 0
-        width: room.ringMode ? Math.min(canvas.width-2*ui.pageMargin, 918) : canvas.width
-        readonly property int padding: room.ringMode ? 12 : ui.pageMargin
+        anchors.bottomMargin: room.ringMode ? 12 : 8
+        width: Math.min(canvas.width-24, room.ringMode ? 918 : 1120)
+        readonly property int padding: 16
         readonly property bool twoRows: rating.implicitWidth + tools.implicitWidth + 2*padding + 12 > width
         height: twoRows ? 92 : 54
-        radius: room.ringMode ? 27 : 0
-        border.color: room.ringMode ? "#48ffffff" : "transparent"
-        color: room.ringMode ? Qt.alpha(ui.tile,.97) : ui.panel
         readonly property bool wide: width >= 970
         readonly property bool compact: width < 890
-        Rectangle { visible: !room.ringMode; width: parent.width; height: 1; color: ui.line }
         Row {
             id: rating
             x: bottom.twoRows ? (bottom.width-width)/2 : bottom.padding; y: 11; spacing: bottom.compact ? 2 : 5
@@ -518,7 +531,7 @@ Item {
                 size: bottom.compact ? 26 : 30
             }
             Divider {}
-            Btn {
+            PillButton {
                 icon: "checkmark"
                 label: ui.l("pick")+(bottom.wide && ui.o.hints && ui.o.keys.pick.length === 1 ? "   "+ui.o.keys.pick : "")
                 active: ui.cur.status === "pick"
@@ -527,7 +540,7 @@ Item {
                 color: active ? "#17563f" : "transparent"
                 onHit: ui.run(active ? "clear" : "pick")
             }
-            Btn {
+            PillButton {
                 icon: "dismiss"
                 label: ui.l("reject")+(bottom.wide && ui.o.hints && ui.o.keys.reject.length === 1 ? "   "+ui.o.keys.reject : "")
                 active: ui.cur.status === "reject"
@@ -536,8 +549,8 @@ Item {
                 color: active ? "#692f39" : "transparent"
                 onHit: ui.run(active ? "clear" : "reject")
             }
-            Btn { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags") }
-            Btn {
+            PillButton { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags") }
+            PillButton {
                 label: ui.t("撤销","Undo")
                 tip: room.hint("undo")
                 enabled: ui.st.undo
@@ -549,7 +562,7 @@ Item {
             id: tools
             x: bottom.twoRows ? (bottom.width-width)/2 : bottom.width-width-bottom.padding
             y: bottom.twoRows ? 49 : 11; spacing: bottom.compact ? 2 : 5
-            Btn {
+            PillButton {
                 visible: !!ui.cur.live && room.single
                 icon: "play"
                 label: bottom.width < 1060 ? "" : ui.l("live")
@@ -557,30 +570,30 @@ Item {
                 active: !!room.motion
                 onHit: { if (room.motion) room.motion = ""; else Studio.playMotion(room.mid) }
             }
-            Btn { icon: "focus"; tip: room.hint("af"); active: ui.showAF; enabled: !room.videoFile; onHit: ui.run("af") }
-            Btn {
+            PillButton { icon: "focus"; tip: room.hint("af"); active: ui.showAF; enabled: !room.videoFile; onHit: ui.run("af") }
+            PillButton {
                 icon: "tune"
                 tip: ui.t("峰值对焦","Focus peaking")
                 active: ui.peaking
                 enabled: ui.gpu && !room.videoFile
                 onHit: ui.peaking = !ui.peaking
             }
-            Btn {
+            PillButton {
                 icon: "grid"; tip: ui.t("构图参考线","Composition guides")
                 active: ui.guides; enabled: !room.videoFile
                 onHit: ui.guides = !ui.guides
             }
             Divider { visible: !room.pk || room.finalRound }
-            Btn { visible: !room.pk; enabled: !room.videoFile; icon: "rotate"; tip: room.hint("rotate"); onHit: ui.run("rotate") }
-            Btn { visible: !room.pk; enabled: !room.videoFile; icon: "filter"; tip: room.hint("filters"); onHit: ui.run("filters") }
-            Btn {
+            PillButton { visible: !room.pk; enabled: !room.videoFile; icon: "rotate"; tip: room.hint("rotate"); onHit: ui.run("rotate") }
+            PillButton { visible: !room.pk; enabled: !room.videoFile; icon: "filter"; tip: room.hint("filters"); onHit: ui.run("filters") }
+            PillButton {
                 visible: !room.pk; enabled: !room.videoFile
                 icon: "exposure"
                 label: bottom.compact ? "" : ui.t("调整","Edit")
                 tip: room.hint("edit")
                 onHit: ui.run("edit")
             }
-            Btn {
+            PillButton {
                 visible: !room.pk
                 icon: "compare"
                 enabled: !room.single || ui.st.visible > 1
@@ -589,7 +602,7 @@ Item {
                 active: !room.single
                 onHit: ui.run("compare")
             }
-            Btn {
+            PillButton {
                 visible: room.finalRound
                 label: ui.t("确认入选   Enter","Confirm pick   Enter")
                 solid: true

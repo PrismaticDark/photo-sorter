@@ -91,6 +91,7 @@ QtObject {
     // 页面底色（随主题微偏）
     property real lightTone: 50
     property real darkTone: 50
+    property real glassClarity: 82
     function shade(base, isDark) {
         const v = isDark ? darkTone : lightTone
         const alpha = Math.abs(v-50) / 50

@@ -258,6 +258,39 @@ Item {
                         Btn {x:parent.width-76;width:64;y:12;label:ui.t("重置","Reset");enabled:toneRow.level!==50;onHit:settingsBridge.setTone(toneRow.night,50)}
                     }
                 }
+                Block {
+                    height: 56
+                    Item {
+                        x:16; y:10; width:48; height:36
+                        Rectangle {
+                            id: glassSample
+                            anchors.fill: parent
+                            radius: 7
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop {position:0; color: "#48bcae"}
+                                GradientStop {position:.55; color: ui.accent}
+                                GradientStop {position:1; color: "#ef989a"}
+                            }
+                        }
+                        Glass.LiquidCapsule {
+                            anchors.centerIn:parent
+                            width:40; height:22
+                            backdrop:glassSample
+                            enabled:false
+                        }
+                    }
+                    Txt {x:78;height:parent.height;width:150;text:ui.t("玻璃通透度","Glass clarity")}
+                    Skid {
+                        objectName:"glassClaritySlider"
+                        x:235; width:parent.width-369; anchors.verticalCenter:parent.verticalCenter
+                        from:0;to:100;stepSize:1; value:settingsBridge.glassClarity
+                        Accessible.name:ui.t("玻璃通透度","Glass clarity")
+                        onMoved:settingsBridge.setGlassClarity(Math.round(value))
+                    }
+                    Txt {x:parent.width-120;width:42;height:parent.height;text:settingsBridge.glassClarity+"%";color:ui.muted}
+                    Btn {x:parent.width-76;width:64;y:12;label:ui.t("重置","Reset");enabled:settingsBridge.glassClarity!==82;onHit:settingsBridge.setGlassClarity(82)}
+                }
                 Heading {text:ui.t("主题色","Accent color")}
                 Grid {
                     width:scroll.width; columns:4; spacing:8
