@@ -4,6 +4,7 @@ import glass
 
 Item {
     id: lib
+    readonly property int tileInset: 4
     readonly property bool searching: query.activeFocus
     readonly property bool menuOpen: libMenu.opened || stackPopup.opened
     readonly property bool filtered: Object.keys(ui.st.filters).length>0
@@ -78,14 +79,14 @@ Item {
         x:side.visible?side.width:0;y:36;width:parent.width-x;height:parent.height-y
         Rectangle {
             id:head;width:parent.width;height:60;color:ui.panel
-            Btn {x:12;y:14;icon:"panel";tone:ui.muted;tip:ui.l("sidebar")+"   "+ui.o.keys.sidebar;onHit:ui.toggle("sidebar")}
+            Btn {x:ui.pageMargin;y:14;icon:"panel";tone:ui.muted;tip:ui.l("sidebar")+"   "+ui.o.keys.sidebar;onHit:ui.toggle("sidebar")}
             Btn {
-                id:up;x:46;y:14;icon:"arrowup";glyph:16;visible:ui.nav.crumbs.length>1
+                id:up;x:ui.pageMargin+34;y:14;icon:"arrowup";glyph:16;visible:ui.nav.crumbs.length>1
                 tip:ui.t("上一级文件夹","Parent folder")
                 onHit:Studio.navigate(ui.nav.crumbs[ui.nav.crumbs.length-2].path)
             }
             Column {
-                x:up.visible?87:54;y:9;width:Math.max(1,tools.x-x-12);spacing:1
+                x:ui.pageMargin+(up.visible?75:42);anchors.verticalCenter:parent.verticalCenter;width:Math.max(1,tools.x-x-12);spacing:1
                 Flickable {
                     id:pathBar
                     width:parent.width;height:23;clip:true;contentWidth:trail.width
@@ -122,7 +123,7 @@ Item {
                 }
             }
             Row {
-                id:tools;anchors.right:parent.right;anchors.rightMargin:16;y:14;spacing:6
+                id:tools;anchors.right:parent.right;anchors.rightMargin:ui.pageMargin;y:14;spacing:5
                 Repeater {
                     model:settingsBridge.dockButtons
                     Btn {
@@ -163,7 +164,7 @@ Item {
         Item {
             id:chipsBar;y:head.height;width:parent.width;height:lib.filtered?44:0;visible:lib.filtered
             Flickable {
-                x:16;y:9;height:34;width:Math.max(1,chipActions.x-22);clip:true;contentWidth:chips.width
+                x:ui.pageMargin;y:9;height:34;width:Math.max(1,chipActions.x-x-6);clip:true;contentWidth:chips.width
                 boundsBehavior:Flickable.StopAtBounds
                 ScrollBar.horizontal:ScrollBar {height:5}
                 Row {
@@ -181,21 +182,21 @@ Item {
                 }
             }
             Row {
-                id:chipActions;anchors.right:parent.right;anchors.rightMargin:16;y:7
+                id:chipActions;anchors.right:parent.right;anchors.rightMargin:ui.pageMargin;y:7
                 Btn {icon:"add";glyph:13;label:ui.l("save");tone:ui.blue;height:30;px:12;onHit:ui.pop("preset")}
                 Btn {label:ui.l("reset");height:30;px:12;onHit:Studio.filter("reset","")}
             }
         }
         FolderRail {
             id:gridHeader
-            x:16;y:chipsBar.y+chipsBar.height;width:parent.width-32
+            x:ui.pageMargin;y:chipsBar.y+chipsBar.height;width:parent.width-2*x
             visible:!lib.filtered && !!ui.nav.folders.length
         }
         Item {
             id:viewTools
-            x:14;y:gridHeader.y+(gridHeader.visible?gridHeader.height:0);height:48;width:parent.width-28
+            x:ui.pageMargin;y:gridHeader.y+(gridHeader.visible?gridHeader.height:0);height:52;width:parent.width-2*x
             Row {
-                y:8;spacing:4
+                y:10;spacing:4
                 Btn {
                     visible:!ui.st.expandedStack;objectName:"gridAll";icon:"selectall";glyph:17;tip:ui.l("all")+"   "+ui.o.keys.all
                     enabled:lib.ready&&grid.count>0
@@ -214,7 +215,7 @@ Item {
                 }
             }
             Row {
-                id:actions;anchors.right:parent.right;y:8;spacing:3
+                id:actions;anchors.right:parent.right;y:10;spacing:3
                 Btn {
                     objectName:"burstToggle";icon:"stack";glyph:16
                     label:viewTools.width>895?ui.t("自动合并连拍","Auto-stack"):""
@@ -240,15 +241,19 @@ Item {
         }
         Item {
             id:viewport
-            x:20;y:viewTools.y+viewTools.height;width:parent.width-40;height:Math.max(1,dock.y-y)
+            readonly property int available: work.width-2*(ui.pageMargin-lib.tileInset)
+            anchors.horizontalCenter:parent.horizontalCenter
+            width:grid.cellWidth*grid.cols
+            y:viewTools.y+viewTools.height
+            height:Math.max(1,dock.y-y-(dock.visible?10:0))
             enabled:lib.ready
             GridView {
                 id:grid;objectName:"photoGrid";anchors.fill:parent
                 // Burst metadata can replace the entire list while cached delegates are incubating.
                 model:Studio.grid;clip:true;cacheBuffer:0;reuseItems:false
                 visible:lib.ready && count>0
-                readonly property int cols:Math.max(1,Math.round(width/Math.max(130,ui.o.size)))
-                cellWidth:Math.floor(width/cols);cellHeight:ui.o.square?cellWidth+27:Math.round(cellWidth*.76)+34
+                readonly property int cols:Math.max(1,Math.round(viewport.available/Math.max(130,ui.o.size)))
+                cellWidth:Math.floor(viewport.available/cols);cellHeight:ui.o.square?cellWidth+27:Math.round(cellWidth*.76)+34
                 boundsBehavior:Flickable.StopAtBounds
                 keyNavigationEnabled:false
                 acceptedButtons:Qt.NoButton
@@ -338,7 +343,7 @@ Item {
         SelectionBar {
             id:dock;objectName:"batchPill"
             anchors.horizontalCenter:parent.horizontalCenter
-            y:parent.height-height-12;width:Math.min(parent.width-28,1100)
+            y:parent.height-height-16;width:viewport.width-2*lib.tileInset
             visible:lib.ready && (grid.count>0||ui.st.hiddenSelected>0)
             height:visible?56:8
         }

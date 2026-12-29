@@ -115,20 +115,20 @@ Item {
 
     Rectangle {
         id: top
-        y: 33; height: 49; width: parent.width
+        y: 36; height: 50; width: parent.width
         color: ui.panel
         visible: room.chrome
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: ui.line }
         Btn {
             id: back
-            x: 10; y: 8
+            x: ui.pageMargin; y: 9
             icon: "chevronleft"
             label: room.pk ? ui.t("暂停","Pause") : ui.t("图库","Library")
             tip: room.pk ? ui.t("暂停淘汰赛并返回图库   Esc","Pause tournament and return to library   Esc")
                          : ui.t("返回图库","Back to library")+"   "+ui.o.keys.grid
             onHit: { ui.playing = false; Studio.leave() }
         }
-        Divider { x: back.x+back.width+9; y: 14 }
+        Divider { x: back.x+back.width+9; y: 15 }
         Column {
             x: back.x+back.width+24
             width: Math.max(0, topActions.x-x-14)
@@ -158,8 +158,8 @@ Item {
         Row {
             id: topActions
             anchors.right: parent.right
-            anchors.rightMargin: 12
-            y: 8; spacing: 4
+            anchors.rightMargin: ui.pageMargin
+            y: 9; spacing: 4
             Btn {
                 visible: room.single && !room.videoFile && !ui.playing
                 label: room.ringMode ? ui.t("详情","Detail") : ui.t("圆环","Ring")
@@ -499,18 +499,19 @@ Item {
         x: Math.round((canvas.width-width)/2)
         clip: true
         anchors.bottomMargin: room.ringMode ? 16 : 0
-        width: room.ringMode ? Math.min(canvas.width-24, 918) : canvas.width
-        readonly property bool twoRows: rating.implicitWidth + tools.implicitWidth + 36 > width
+        width: room.ringMode ? Math.min(canvas.width-2*ui.pageMargin, 918) : canvas.width
+        readonly property int padding: room.ringMode ? 12 : ui.pageMargin
+        readonly property bool twoRows: rating.implicitWidth + tools.implicitWidth + 2*padding + 12 > width
         height: twoRows ? 92 : 54
         radius: room.ringMode ? 27 : 0
         border.color: room.ringMode ? "#48ffffff" : "transparent"
-        color: room.ringMode ? "#ee22242a" : ui.panel
+        color: room.ringMode ? Qt.alpha(ui.tile,.97) : ui.panel
         readonly property bool wide: width >= 970
         readonly property bool compact: width < 890
         Rectangle { visible: !room.ringMode; width: parent.width; height: 1; color: ui.line }
         Row {
             id: rating
-            x: bottom.twoRows ? (bottom.width-width)/2 : 12; y: 11; spacing: bottom.compact ? 2 : 5
+            x: bottom.twoRows ? (bottom.width-width)/2 : bottom.padding; y: 11; spacing: bottom.compact ? 2 : 5
             Stars {
                 y: (32-size)/2
                 rating: ui.cur.stars || 0
@@ -546,7 +547,7 @@ Item {
         }
         Row {
             id: tools
-            x: bottom.twoRows ? (bottom.width-width)/2 : bottom.width-width-12
+            x: bottom.twoRows ? (bottom.width-width)/2 : bottom.width-width-bottom.padding
             y: bottom.twoRows ? 49 : 11; spacing: bottom.compact ? 2 : 5
             Btn {
                 visible: !!ui.cur.live && room.single

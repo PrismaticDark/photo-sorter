@@ -193,10 +193,12 @@ def check():
             for page, expected in [(9,2),(0,0),(1,4),(4,1),(7,3),(8,5)]:
                 window.setProperty("page",page)
                 QTest.qWait(100)
-                if page!=9:
-                    hit("settingsSection1")
+                scroll=visible_items("settingsScroll")[0]
+                scroll.setProperty("contentY", max(0,scroll.property("contentHeight")-scroll.height()))
+                QTest.qWait(60)
                 panel = visible_items("integratedSettings")[0]
-                assert panel.property("currentIndex")==expected
+                assert panel.property("currentIndex")==expected and panel.height()>0
+                assert panel.y()+panel.height() <= scroll.property("contentHeight")+1
             bridge.addDockButton("selectAll")
             QTest.qWait(80)
             assert visible_items("dock_selectAll")

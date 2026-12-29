@@ -46,6 +46,10 @@ if not "!OPT_MISSING!"=="" (
 )
 
 REM ================= 启动 =================
-REM 保留控制台窗口，便于直接看到报错与提示；并转发命令行参数。
-"%PY%" "%~dp0main.py" %*
+for %%P in ("%PY%") do set "PYW=%%~dpPpythonw.exe"
+if exist "%PYW%" (
+    start "" "%PYW%" "%~dp0main.pyw" %*
+    exit /b !ERRORLEVEL!
+)
+"%PY%" "%~dp0main.pyw" %*
 exit /b %ERRORLEVEL%

@@ -56,7 +56,8 @@ Item {
     }
 
     readonly property int navWidth: width < 980 ? 142 : 164
-    readonly property int pageMargin: width < 980 ? 18 : 22
+    readonly property int pageMargin: embedded ? 0 : width < 980 ? 18 : 22
+    implicitHeight: embedded ? contentColumn.implicitHeight + 12 + messageStrip.height * 1.2 : 0
     readonly property int navHeight: 40
     readonly property int headerHeight: embedded ? 0 : 72
     readonly property var hints: [
@@ -114,7 +115,7 @@ Item {
     // ------------------------------------------------------------------
     Rectangle {
         anchors.fill: parent
-        color: Tokens.bg
+        color: root.embedded ? "transparent" : Tokens.bg
         // 吸收空白区域的点击：否则设置层虽在最上，但背景不拦鼠标事件，
         // 点空白处会穿透到下层的侧边栏 / 内容区按钮上。
         MouseArea {
@@ -122,7 +123,7 @@ Item {
             onClicked: {}
             // 关键：吞掉滚轮，否则设置页在空白区滚动会穿透到下层照片墙，
             // 表现为「设置和内容一起滚」。
-            onWheel: function (wheel) { wheel.accepted = true; }
+            onWheel: function (wheel) { wheel.accepted = !root.embedded; }
         }
     }
 
@@ -259,6 +260,7 @@ Item {
     // ------------------------------------------------------------------
     Flickable {
         id: contentArea
+        interactive: !root.embedded
         anchors.top: parent.top
         anchors.topMargin: root.embedded ? 10 : root.headerHeight
         anchors.left: sidebar.right
@@ -431,7 +433,7 @@ Item {
                             spacing: Tokens.spaceS
 
                             Text {
-                                text: "工具坞"
+                                text: root.embedded ? "图库工具坞" : "工具坞"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontBody
                                 font.weight: Font.DemiBold
@@ -1123,6 +1125,7 @@ Item {
                             spacing: Tokens.spaceS
 
                             Text {
+                                visible: !root.embedded
                                 id: aboutText
                                 width: parent.width
                                 text: "图片筛选器 · Sift"
@@ -1133,6 +1136,7 @@ Item {
                             }
 
                             Text {
+                                visible: !root.embedded
                                 id: aboutVersion
                                 width: parent.width
                                 text: "版本 2.1.0"
@@ -1142,6 +1146,7 @@ Item {
                             }
 
                             Text {
+                                visible: !root.embedded
                                 id: aboutSub
                                 width: parent.width
                                 text: "PySide6 + QML 本地照片筛选与调色工具。配置保存在用户目录下的 .photo_viewer/config.json，随时可以恢复默认。"
@@ -1152,6 +1157,7 @@ Item {
                             }
 
                             GlassButton {
+                                visible: !root.embedded
                                 text: "反馈问题（GitHub）"
                                 onClicked: Qt.openUrlExternally("https://github.com/PrismaticDark/photo-sorter/issues")
                             }
@@ -1169,6 +1175,7 @@ Item {
     }
 
     GlassScrollBar {
+        visible: !root.embedded
         flickable: contentArea
         anchors.top: contentArea.top
         anchors.bottom: contentArea.bottom

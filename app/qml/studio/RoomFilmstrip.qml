@@ -27,7 +27,7 @@ Rectangle {
     Row {
         id: groupTitle
         anchors.left: parent.left
-        anchors.leftMargin: 14
+        anchors.leftMargin: ui.pageMargin
         anchors.verticalCenter: parent.verticalCenter
         visible: strip.burst
         spacing: 8
@@ -48,8 +48,8 @@ Rectangle {
     ListView {
         id: film
         objectName: "studioFilmstrip"
-        readonly property real start: strip.burst ? groupTitle.x + groupTitle.width + 12 : 12
-        readonly property real available: strip.width - start - (strip.burst ? actions.width+24 : 12)
+        readonly property real start: strip.burst ? groupTitle.x + groupTitle.width + 12 : ui.pageMargin-2
+        readonly property real available: strip.width - start - (strip.burst ? actions.width+ui.pageMargin+12 : ui.pageMargin-2)
         width: Math.max(1, Math.min(available, count*78))
         height: 60
         x: Math.round(start + (available-width)/2)
@@ -141,7 +141,7 @@ Rectangle {
         id: actions
         visible: strip.burst
         anchors.right: parent.right
-        anchors.rightMargin: 12
+        anchors.rightMargin: ui.pageMargin
         anchors.verticalCenter: parent.verticalCenter
         spacing: 4
         Btn {

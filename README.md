@@ -5,7 +5,7 @@
 [![PySide6](https://img.shields.io/badge/PySide6-QML-green.svg)](https://doc.qt.io/qtforpython/)
 [![License](https://img.shields.io/badge/license-MITNC--1.1-orange.svg)](LICENSE)
 
-本地照片筛选器默认打开新版图库。双击 **启动.bat**，把文件夹拖进窗口，或按 `Ctrl+Shift+O` 打开目录。安装依赖可运行 `python -m pip install -r requirements.txt`。
+本地照片筛选器默认打开新版图库。Windows 下双击 **main.pyw** 无控制台启动，也可以用 **启动.bat** 自检依赖后启动。启动失败时查看 `%USERPROFILE%\.photo_viewer\startup.log`。打开后把文件夹拖进窗口，或按 `Ctrl+Shift+O` 打开目录。安装依赖可运行 `python -m pip install -r requirements.txt`。
 
 ## 新版选片
 
@@ -29,7 +29,7 @@
 
 ### 设置与文件分类
 
-- 「通用 → 图库工具坞」可调整图库顶部按钮。明暗模式、亮度和主题色在「外观与语言」中设置。
+- 「通用 → 图库工具坞」可调整图库顶部按钮。明暗模式、亮度和主题色在「通用」页顶部设置。
 - 「图库 → 分组与预览」控制双击组封面、整组标记、预览与动画。实体文件夹只在手动合并并确认后移动文件。
 - 「快捷键 → 看图备用键」显示圆环和详情中实际使用的组合键。与常用按键冲突时优先加 Ctrl+Alt。
 - 「存储与同步 → 分类目录与操作」可配置分类目录和复制或移动方式。右键指定文件分类后，从更多菜单打开「处理分类文件」核对并确认。
@@ -49,7 +49,7 @@
 
 ## 经典界面与历史版本说明
 
-运行 `python main.py --classic` 可进入经典界面。以下章节记录经典界面的工作流和快捷键，默认新版请看上面的操作表。
+运行 `pythonw main.pyw --classic` 可进入经典界面。以下章节记录经典界面的工作流和快捷键，默认新版请看上面的操作表。
 
 ## 临时下线说明：云端 AI 审片（AI 复查）
 
@@ -222,7 +222,7 @@
 
 ## 十、常见问题
 
-- **启动报错 / 一闪而过**：先保留控制台窗口查看报错；若是缺依赖，按提示 `pip install -r requirements.txt`。`启动.bat` 会自动用 `where python` 探测解释器，若探测不到，请确认本机 Python 已加入 PATH，或设置环境变量 `PHOTO_VIEWER_PYTHON` 指向 `python.exe`。
+- **启动报错 / 一闪而过**：先查看 `%USERPROFILE%\.photo_viewer\startup.log`，也可在终端运行 `python main.py` 查看报错；若是缺依赖，按提示 `pip install -r requirements.txt`。`启动.bat` 会自动用 `where python` 探测解释器，若探测不到，请确认本机 Python 已加入 PATH，或设置环境变量 `PHOTO_VIEWER_PYTHON` 指向 `python.exe`。
 - **中文乱码**：`启动.bat` 已设置 UTF-8 代码页，正常双击启动不会有乱码；如果是手动用 `python main.py` 启动，注意终端编码。
 - **扫描很慢**：文件多或磁盘慢时会扫比较久，扫描在后台线程进行、界面不卡，可以等顶部进度条走完。
 - **某个格式打不开**：先确认它的扩展名在上面的支持列表里；HEIC 需要 `pillow_heif`，RAW 需要 `rawpy`，缺失时按启动器的提示安装依赖。

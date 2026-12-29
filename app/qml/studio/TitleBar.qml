@@ -12,13 +12,13 @@ Rectangle {
         onDoubleClicked:ui.maximize()
     }
     Rectangle {
-        x:14;y:8;width:20;height:20;radius:5;color:ui.solidBlue
+        x:ui.pageMargin;y:8;width:20;height:20;radius:5;color:ui.solidBlue
         Ico {anchors.centerIn:parent;icon:"image";width:16;tint:"white"}
     }
-    Txt {x:43;height:parent.height;text:ui.t("图片筛选器","Photo Sorter");font.bold:true;font.pixelSize:12}
+    Txt {x:ui.pageMargin+29;height:parent.height;text:ui.t("图片筛选器","Photo Sorter");font.bold:true;font.pixelSize:12}
     ListView {
         id:tabs
-        x:156;width:parent.width-350;height:34;clip:true;orientation:ListView.Horizontal;spacing:4
+        x:156;y:4;width:parent.width-350;height:28;clip:true;orientation:ListView.Horizontal;spacing:4
         visible:count>0&&!ui.viewing;model:ui.nav.tabs
         currentIndex:ui.nav.tabs.findIndex(tab=>tab.root===ui.nav.root)
         onCurrentIndexChanged:if(currentIndex>=0)positionViewAtIndex(currentIndex,ListView.Contain)
@@ -28,7 +28,7 @@ Rectangle {
             id: tabItem
             required property var modelData
             property bool chosen:modelData.root===ui.nav.root
-            height:28;y:4;width:154;radius:6;color:chosen?ui.tint:tabHit.containsMouse?ui.hover:"transparent"
+            height:28;width:154;radius:6;color:chosen?ui.tint:tabHit.containsMouse?ui.hover:"transparent"
             Txt {x:10;height:28;width:110;text:modelData.name;font.pixelSize:12;color:parent.chosen?ui.blue:ui.muted}
             MouseArea {
                 id:tabHit;anchors.fill:parent;anchors.rightMargin:28;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.MiddleButton

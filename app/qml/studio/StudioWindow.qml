@@ -7,6 +7,7 @@ import glass
 import review
 ApplicationWindow {
     id: ui
+    readonly property int pageMargin: 20
     title: (nav.name ? nav.name+"  ·  " : "") + t("图片筛选器","Photo Sorter")
     HdrWindow {}
     visible: true
@@ -22,14 +23,17 @@ ApplicationWindow {
     readonly property bool dark: (viewing && modal!=="settings") || (o.theme===0 ? o.systemDark : o.theme===2)
     readonly property color ink: dark ? "#f2f4f8" : "#182235"
     readonly property color muted: dark ? "#adb7c7" : "#596880"
-    readonly property color accent: Tokens.themes[settingsBridge.theme].accent
+    readonly property color accent: Tokens.theme.accent
+    readonly property color rail: Qt.tint(panel,Qt.alpha(accent,dark ? .065 : .045))
+    readonly property color subtle: Qt.tint(panel,Qt.alpha(ink,dark ? .046 : .032))
+    readonly property color outline: Qt.tint(panel,Qt.alpha(ink,dark ? .13 : .095))
     readonly property color blue: dark ? Qt.tint(accent,"#66ffffff") : Qt.darker(accent,1.22)
-    readonly property color solidBlue: Qt.darker(accent,1.20)
+    readonly property color solidBlue: Qt.darker(accent,1.30)
     readonly property color panel: Tokens.surface
     readonly property color tile: Tokens.shade(dark ? "#282b30" : "#f2f4f7",dark)
     readonly property color hover: Qt.tint(tile,Qt.alpha(ink,.07))
     readonly property color tint: Qt.tint(panel,Qt.alpha(accent,dark ? .28 : .13))
-    readonly property color line: Qt.tint(panel,Qt.alpha(ink,.14))
+    readonly property color line: Qt.tint(panel,Qt.alpha(ink,.12))
     readonly property color success: dark ? "#54d5a0" : "#087751"
     readonly property color danger: dark ? "#ff8b88" : "#c33740"
     readonly property var cur: { st.revision; return Studio.photo(viewing ? v.mid : st.focus) }

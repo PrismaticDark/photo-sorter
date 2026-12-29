@@ -11,10 +11,10 @@ TextField {
     height: 30
     selectByMouse: true
     background: Rectangle {
-        color: ui.tile
+        color: input.activeFocus ? ui.panel : ui.subtle
         radius: 8
-        border.color: input.activeFocus ? ui.blue : "transparent"
-        border.width: 1.5
+        border.color: input.activeFocus ? ui.blue : ui.outline
+        border.width: input.activeFocus ? 2 : 1
     }
     Ico { x: 10; anchors.verticalCenter: parent.verticalCenter; visible: input.search; icon: "search"; tint: ui.muted; width: 14 }
 }

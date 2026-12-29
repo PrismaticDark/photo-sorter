@@ -29,14 +29,14 @@ Item {
     Accessible.onPressAction:Studio.select(modelData,5)
     HoverHandler {id:pointer}
     Rectangle {
-        anchors.fill:parent;anchors.margins:4;radius:14
+        anchors.fill:parent;anchors.margins:lib.tileInset;radius:14
         border.width:tile.chosen?2:1
-        border.color:tile.chosen?ui.blue:tile.focused?Qt.alpha(ui.blue,.78):tile.over?Qt.alpha(ui.blue,.5):"transparent"
-        color:tile.chosen?ui.tint:tile.over?ui.hover:Qt.alpha(ui.panel,.62)
+        border.color:tile.chosen?ui.blue:tile.focused?Qt.alpha(ui.blue,.78):tile.over?Qt.alpha(ui.blue,.5):ui.outline
+        color:tile.chosen?ui.tint:tile.over?ui.hover:Qt.alpha(ui.panel,.92)
     }
     Item {
         id:mount
-        x:10;y:10;width:parent.width-20;height:parent.height-45
+        x:11;y:11;width:parent.width-22;height:parent.height-46
         Rectangle {
             visible:tile.stack;rotation:tile.natural?-3:0;x:4;y:0;width:parent.width-8;height:parent.height-6
             radius:5;color:Qt.alpha(ui.muted,.22)

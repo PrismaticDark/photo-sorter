@@ -3,13 +3,13 @@ import QtQuick.Controls
 
 Item {
     Row {
-        anchors.right:parent.right;anchors.rightMargin:22;y:16;spacing:6
+        anchors.right:parent.right;anchors.rightMargin:ui.pageMargin;y:16;spacing:6
         Btn {icon:"settings";label:ui.l("settings");onHit:ui.settings(0)}
     }
     Column {
         width:Math.min(690,parent.width-96);anchors.centerIn:parent;spacing:24
-        Rectangle {
-            width:parent.width;height:356;radius:20;color:ui.panel;border.color:ui.line
+        Card {
+            width:parent.width;height:382;radius:22;color:ui.panel;border.color:ui.outline
             Column {
                 anchors.centerIn:parent;spacing:14
                 Item {
@@ -45,8 +45,8 @@ Item {
                 Item {width:1;height:1}
                 Row {
                     spacing:12;anchors.horizontalCenter:parent.horizontalCenter
-                    Btn {height:40;width:168;icon:"openfolder";label:ui.l("folder");solid:true;tip:ui.o.keys.folder;onHit:Studio.choose(false)}
-                    Btn {height:40;width:146;icon:"image";label:ui.l("file");color:ui.tile;tip:ui.o.keys.file;onHit:Studio.choose(true)}
+                    Btn {height:42;width:168;icon:"openfolder";label:ui.l("folder");solid:true;tip:ui.o.keys.folder;onHit:Studio.choose(false)}
+                    Btn {height:42;width:146;icon:"image";label:ui.l("file");color:ui.tile;tip:ui.o.keys.file;onHit:Studio.choose(true)}
                 }
             }
         }

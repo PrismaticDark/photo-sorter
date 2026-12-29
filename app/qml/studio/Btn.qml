@@ -21,10 +21,10 @@ Rectangle {
         }
     }
     signal hit()
-    readonly property real implicitLabelWidth: label ? caption.implicitWidth+(icon?glyph+5:0)+22 : 32
+    readonly property real implicitLabelWidth: label ? caption.implicitWidth+(icon?glyph+6:0)+22 : 32
     width: implicitLabelWidth
     height: 32
-    radius: Math.min(height/2,chip ? 9 : 7)
+    radius: Math.min(height/2,chip ? 12 : 8)
     color: solid ? ui.solidBlue : active ? ui.tint : mouse.containsMouse ? ui.hover : "transparent"
     opacity: enabled ? 1 : 0.49
     Rectangle {
@@ -42,14 +42,14 @@ Rectangle {
     }
     Row {
         id: line
-        scale: mouse.pressed ? 0.96 : 1
+        scale: mouse.pressed ? 0.975 : 1
         Behavior on scale {
             NumberAnimation {
                 duration: mouse.pressed ? 65 : 125
                 easing.type: Easing.OutCubic
             }
         }
-        spacing: 5
+        spacing: 6
         anchors.centerIn: parent
         Ico { visible: !!b.icon; icon: b.icon; tint: b.tone; width: b.glyph; anchors.verticalCenter: parent.verticalCenter }
         Txt { id:caption; text: b.label; width: Math.min(implicitWidth, Math.max(0,b.width-8-(b.icon?b.glyph+5:0))); visible: !!text; font.pixelSize: b.px; font.bold: b.bold; color: b.tone; anchors.verticalCenter: parent.verticalCenter }

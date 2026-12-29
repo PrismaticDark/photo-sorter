@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 Rectangle {
     id:dock
-    color:Qt.alpha(ui.panel,.96);radius:22;border.color:ui.line
+    color:Qt.alpha(ui.panel,.96);radius:16;border.color:ui.line
     readonly property bool selected:ui.st.selected>0
     readonly property bool wide:width>935
     Row {
@@ -16,7 +16,7 @@ Rectangle {
         Btn {visible:dock.wide;label:ui.l("all");tone:ui.muted;onHit:Studio.select(0,3)}
     }
     Column {
-        visible:!dock.selected;x:18;y:ui.o.hints?9:17;width:Math.max(1,commands.x-x-8);spacing:2
+        visible:!dock.selected;x:16;anchors.verticalCenter:parent.verticalCenter;width:Math.max(1,commands.x-x-8);spacing:2
         Txt {
             width:parent.width;elide:Text.ElideMiddle;height:21;font.bold:true
             text:ui.st.hiddenSelected?ui.t("筛选外保留 ","Outside filters · ")+ui.st.hiddenSelected+ui.t(" 张"," photos")
@@ -28,7 +28,7 @@ Rectangle {
         }
     }
     Row {
-        id:commands;anchors.right:parent.right;anchors.rightMargin:14;y:12;spacing:dock.wide?6:3
+        id:commands;anchors.right:parent.right;anchors.rightMargin:16;y:12;spacing:dock.wide?6:3
         visible:!!ui.st.focus
         Btn {
             icon:"eye";label:dock.wide?ui.t("打开","Open"):"";glyph:16
@@ -36,7 +36,7 @@ Rectangle {
         }
         Rectangle {width:1;height:20;y:6;color:ui.line}
         Stars {
-            y:2;size:dock.wide?28:24
+            y:(32-size)/2;size:dock.wide?28:24
             multiple:ui.st.selected>1;rating:dock.selected?ui.st.rating:ui.cur.stars||0
         }
         Btn {

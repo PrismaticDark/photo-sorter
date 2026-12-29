@@ -47,10 +47,10 @@ Item {
         visible:!editor.wall && !!ui.cur.width && !!ui.cur.height
         enabled: !editor.confirming
         property real aspect:draft.rotation%2?ui.cur.height/Math.max(1,ui.cur.width):ui.cur.width/Math.max(1,ui.cur.height)
-        width:Math.min(editor.width-300,(editor.height-145)*aspect)
+        width:Math.min(editor.width-300,(editor.height-149)*aspect)
         height:width/Math.max(.01,aspect)
         x:(editor.width-300-width)/2
-        y:82+(editor.height-145-height)/2
+        y:86+(editor.height-149-height)/2
         Rectangle {
             id:box
             x:draft.crop[0]*frame.width;y:draft.crop[1]*frame.height
@@ -223,7 +223,7 @@ Item {
 
     Rectangle {
         visible: !editor.wall
-        y: 33; height: 49; width: parent.width - 300; color: ui.panel
+        y: 36; height: 50; width: parent.width - 300; color: ui.panel
         Txt {
             x: 20; height: parent.height; width: parent.width - toolbar.width - x - 22
             text: ui.cur.name || ""; font.bold: true; elide: Text.ElideMiddle

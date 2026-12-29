@@ -7,20 +7,10 @@ import "Words.js" as Words
 Item {
     id: prefs
     implicitWidth: 1000
-    implicitHeight: 724
+    implicitHeight: 752
     readonly property var pages: ui.settingsPages
     readonly property int page: ui.page
-    readonly property var subpages: ({
-        0: [0, ui.t("外观与语言","Appearance"), ui.t("图库工具坞","Library dock")],
-        1: [4, ui.t("选片与文件","Culling"), ui.t("分组与预览","Groups and previews")],
-        4: [1, ui.t("常用按键","Commands"), ui.t("看图备用键","Viewer shortcuts")],
-        7: [3, ui.t("导出与校时","Export"), ui.t("分类目录与操作","Category folders")],
-        8: [5, ui.t("软件信息","Information"), ui.t("配置与重置","Reset options")]
-    })
-    readonly property var sub: subpages[page] || []
-    property bool secondary: false
-    readonly property bool embeddedPage: page===9 || (secondary && sub.length>0)
-    readonly property int bodyTop: sub.length ? 112 : 68
+    readonly property int extraSection: [0,4,-1,-1,1,-1,-1,3,5,2][page] ?? -1
     property string expanded: ""
     property string confirmAction: ""
     function changePage() {
@@ -28,14 +18,14 @@ Item {
         confirmAction = ""
         Studio.bind("")
     }
-    onPageChanged: { secondary=false; Qt.callLater(changePage) }
+    onPageChanged: Qt.callLater(changePage)
     Component.onCompleted: forceActiveFocus()
     component Heading: Txt {
-        x: 2; width: scroll.width - 8; height: Math.max(38, implicitHeight + 16)
+        x: 0; width: scroll.width; height: Math.max(36, implicitHeight + 16)
         color: ui.ink; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; elide: Text.ElideNone
     }
     component Block: Rectangle {
-        width: scroll.width; height: 50; radius: 9; color: ui.tile
+        width: scroll.width; height: 50; radius: 11; color: ui.panel; border.color: ui.outline
     }
     component Toggle: Rectangle {
         id: sw
@@ -66,7 +56,7 @@ Item {
         property string field
         property var values: []
         property var numbers: []
-        width: choices.width + 6; height: 34; radius: 8; color: ui.line
+        width: choices.width + 6; height: 34; radius: 8; color: ui.tile; border.color:ui.outline
         Row {
             id: choices
             x: 3; y: 3
@@ -91,12 +81,12 @@ Item {
         property string desc
         property var values: []
         property var numbers: []
-        height: Math.max(58, words.implicitHeight + 26)
+        height: Math.max(56, words.implicitHeight + 28)
         opacity: enabled ? 1 : 0.55
-        color: hit.containsMouse ? ui.hover : ui.tile
+        color: hit.containsMouse ? ui.subtle : ui.panel
         Column {
             id: words
-            x: 15; anchors.verticalCenter: parent.verticalCenter
+            x: 18; anchors.verticalCenter: parent.verticalCenter
             width: Math.max(120,opt.width - (opt.values.length ? choice.width : 40) - 52); spacing: 5
             Txt { width: parent.width; text: opt.label; wrapMode: Text.Wrap; elide:Text.ElideNone }
             Txt {
@@ -111,18 +101,30 @@ Item {
         }
         Toggle {
             visible: !opt.values.length; label: opt.label
-            anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter
             value: !!ui.o[opt.field]; onHit: ui.toggle(opt.field)
         }
         Choice {
             id: choice
-            visible: opt.values.length > 0; anchors.right: parent.right; anchors.rightMargin: 13
+            visible: opt.values.length > 0; anchors.right: parent.right; anchors.rightMargin: 18
             anchors.verticalCenter: parent.verticalCenter; values: opt.values; numbers: opt.numbers; field: opt.field
         }
     }
-    Txt { x: 22; y: 16; text: ui.l("settings"); font.bold: true; font.pixelSize: 19 }
+    Rectangle {
+        anchors.fill:parent; anchors.margins:1; radius:17
+        color:ui.subtle
+        Rectangle {
+            width:206; height:parent.height; radius:17; color:ui.rail
+            Rectangle {anchors.right:parent.right;width:18;height:parent.height;color:parent.color}
+        }
+    }
+    Rectangle {
+        x:22;y:22;width:32;height:32;radius:10;color:ui.tint
+        Ico {anchors.centerIn:parent;icon:"settings";width:19;tint:ui.blue}
+    }
+    Txt { x: 65; height: 76; text: ui.l("settings"); font.bold: true; font.pixelSize: 19 }
     Column {
-        x: 11; y: 63; spacing: 3
+        x: 13; y: 82; spacing: 4
         Repeater {
             model: [0,1,2,3,9,4,5,6,7,8]
             Item {
@@ -130,11 +132,12 @@ Item {
                 required property int index
                 required property int modelData
                 readonly property bool current: modelData === prefs.page
-                width: 182; height: index === 5 || index === 9 ? 50 : 38
-                Rectangle { y: 4; height: 1; width: parent.width - 18; x: 9; visible: pageRow.height > 38; color: ui.line }
+                width: 180; height: index === 5 || index === 9 ? 56 : 40
+                Rectangle { y: 4; height: 1; width: parent.width - 18; x: 9; visible: pageRow.height > 40; color: ui.line }
                 Btn {
-                    anchors.bottom: parent.bottom; width: parent.width; height: 38; radius: 8
+                    anchors.bottom: parent.bottom; width: parent.width; height: 40; radius: 10
                     active: pageRow.current
+                    Rectangle {visible:pageRow.current;x:0;y:11;height:18;width:3;radius:1.5;color:ui.blue}
                     Accessible.name: ui.l(prefs.pages[pageRow.modelData])
                     onHit: ui.page = pageRow.modelData
                     Ico {
@@ -151,36 +154,22 @@ Item {
             }
         }
     }
-    Rectangle { x: 204; y: 1; width: 1; height: parent.height - 2; color: ui.line }
-    Txt { x: 229; y: 18; text: ui.l(pages[page]); font.bold: true; font.pixelSize: 17 }
+    Rectangle { x: 206; y: 1; width: 1; height: parent.height - 2; color: ui.line }
+    Txt { x: 235; height: 76; text: ui.l(pages[page]); font.bold: true; font.pixelSize: 21 }
     Txt {
-        anchors.right: parent.right; anchors.rightMargin: 65; height: 58; color: ui.muted
+        anchors.right: parent.right; anchors.rightMargin: 76; height: 76; color: ui.muted
         font.pixelSize: 12; text: ui.t("更改自动保存", "Changes save automatically")
     }
     Btn {
-        anchors.right: parent.right; anchors.rightMargin: 14; y: 13
+        anchors.right: parent.right; anchors.rightMargin: 24; y: 22
         icon: "dismiss"; glyph: 14; tip: ui.t("关闭设置", "Close settings") + "  Esc"
         onHit: ui.leaveOverlay()
     }
-    Rectangle { x: 205; y: 58; width: parent.width - x - 1; height: 1; color: ui.line }
-    Row {
-        visible: prefs.sub.length>0
-        x:229; y:68; spacing:6
-        Repeater {
-            model:prefs.sub.length?2:0
-            Btn {
-                required property int index
-                objectName:"settingsSection"+index
-                label:prefs.sub[index+1]||""
-                active:prefs.secondary===(index===1)
-                onHit:{ Studio.bind(""); prefs.secondary=index===1; scroll.contentY=0 }
-            }
-        }
-    }
+    Rectangle { x:235; y:70; width:parent.width-x-29; height:1; color:ui.line }
     Flickable {
         id: scroll
-        visible: !prefs.embeddedPage
-        x: 229; y: prefs.bodyTop; width: parent.width - x - 30; height: parent.height - y - 12
+        objectName: "settingsScroll"
+        x: 235; y: 76; width: parent.width - x - 29; height: parent.height - y - 12
         clip: true; contentWidth: width; contentHeight: content.implicitHeight + 24; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { parent: prefs; x: prefs.width - 16; y: scroll.y; height: scroll.height }
         Column {
@@ -189,12 +178,61 @@ Item {
             Column {
                 visible:prefs.page===0;spacing:5
                 width: scroll.width
-                Heading {text:ui.t("外观","Appearance")}
-                Option {
-                    field:"theme"; label:ui.t("明暗模式","Appearance mode")
-                    values:ui.t(["自动","浅色","深色"],["System","Light","Dark"])
-                    desc:ui.t("自动模式跟随系统。照片预览区保持深色。","System follows your device. The photo viewer stays dark.")
+                Heading {text:ui.t("明暗模式","Appearance")}
+                Row {
+                    spacing:12
+                    Repeater {
+                        model:ui.t(["自动 · 跟随系统","浅色","深色"],["Follow system","Light","Dark"])
+                        Btn {
+                            id:modeCard
+                            required property int index
+                            required property string modelData
+                            width:Math.floor((scroll.width-24)/3);height:102;radius:12
+                            active:ui.o.theme===index
+                            color:active?ui.tint:ui.panel
+                            border.width:active?2:1;border.color:active?ui.blue:ui.outline
+                            Accessible.name:modelData
+                            onHit:ui.opt("theme",index)
+                            Item {
+                                x:12;y:11;width:parent.width-24;height:52
+                                Repeater {
+                                    model:2
+                                    Item {
+                                        id:sample
+                                        required property int index
+                                        readonly property bool night:index===1
+                                        visible:modeCard.index===0||modeCard.index===index+1
+                                        x:modeCard.index===0?index*parent.width/2:0
+                                        width:modeCard.index===0?parent.width/2:parent.width
+                                        height:parent.height;clip:true
+                                        Rectangle {
+                                            x:-sample.x;width:modeCard.width-24;height:parent.height;radius:6
+                                            color:Glass.Tokens.shade(sample.night?Glass.Tokens.theme.darkBg:Glass.Tokens.theme.lightBg,sample.night)
+                                            border.color:Qt.alpha(ui.muted,.16)
+                                            Rectangle {x:7;y:7;width:parent.width*.23;height:38;radius:4;color:sample.night?"#35ffffff":"#190f2544"}
+                                            Rectangle {x:11;y:13;width:parent.width*.23-8;height:6;radius:3;color:ui.accent}
+                                            Row {
+                                                x:parent.width*.23+14;y:8;spacing:5
+                                                Repeater {
+                                                    model:3
+                                                    Rectangle {
+                                                        required property int index
+                                                        height:36;radius:4;width:(modeCard.width*.77-50)/3
+                                                        color:Qt.alpha(ui.accent,[.65,.32,.17][index])
+                                                        Rectangle {x:4;y:27;width:parent.width-8;height:4;radius:2;color:sample.night?"#88ffffff":"#55000000"}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Txt {x:14;y:64;height:34;width:parent.width-46;text:modeCard.modelData;font.bold:modeCard.active}
+                            Ico {visible:modeCard.active;anchors.right:parent.right;anchors.rightMargin:13;y:74;width:15;icon:"checkmark";tint:ui.blue}
+                        }
+                    }
                 }
+                Heading {text:ui.t("界面亮度","Interface brightness")}
                 Repeater {
                     model: 2
                     Block {
@@ -202,9 +240,9 @@ Item {
                         required property int index
                         readonly property bool night: index === 1
                         readonly property int level: night ? settingsBridge.darkTone : settingsBridge.lightTone
-                        height: 66
+                        height: 56
                         Rectangle {
-                            x:16; y:15; width:48; height:36; radius:6; border.color:ui.line
+                            x:16; y:10; width:48; height:36; radius:6; border.color:ui.line
                             color:Glass.Tokens.shade(toneRow.night ? Glass.Tokens.theme.darkBg : Glass.Tokens.theme.lightBg,toneRow.night)
                             Rectangle {x:7;y:8;width:26;height:5;radius:2;color:ui.accent}
                             Rectangle {x:7;y:20;width:34;height:4;radius:2;color:toneRow.night?"#88ffffff":"#77000000"}
@@ -217,7 +255,7 @@ Item {
                             onMoved:settingsBridge.setTone(toneRow.night,Math.round(value))
                         }
                         Txt {x:parent.width-120;width:42;height:parent.height;text:toneRow.level+"%";color:ui.muted}
-                        Btn {x:parent.width-76;width:64;y:17;label:ui.t("重置","Reset");enabled:toneRow.level!==50;onHit:settingsBridge.setTone(toneRow.night,50)}
+                        Btn {x:parent.width-76;width:64;y:12;label:ui.t("重置","Reset");enabled:toneRow.level!==50;onHit:settingsBridge.setTone(toneRow.night,50)}
                     }
                 }
                 Heading {text:ui.t("主题色","Accent color")}
@@ -229,12 +267,12 @@ Item {
                             id:swatch
                             required property var modelData
                             objectName:"theme_"+modelData.id
-                            width:Math.floor((scroll.width-24)/4);height:54;radius:10
+                            width:Math.floor((scroll.width-24)/4);height:48;radius:10
                             active:settingsBridge.theme===modelData.id
-                            color:active?ui.tint:ui.tile
-                            border.color:active?ui.blue:"transparent"
+                            color:active?ui.tint:ui.panel
+                            border.color:active?ui.blue:ui.outline
                             Accessible.name:modelData.label
-                            Rectangle {x:12;y:15;width:24;height:24;radius:12;color:Glass.Tokens.themes[swatch.modelData.id].accent}
+                            Rectangle {x:12;y:12;width:24;height:24;radius:12;color:Glass.Tokens.themes[swatch.modelData.id].accent}
                             Txt {x:46;height:parent.height;width:parent.width-72;text:swatch.modelData.label;font.bold:swatch.active}
                             Ico {visible:swatch.active;icon:"checkmark";width:14;anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter;tint:ui.blue}
                             onHit:settingsBridge.setTheme(modelData.id)
@@ -447,20 +485,28 @@ Item {
                 }
 
             }
-        }
-    }
-    Loader {
-        active: prefs.embeddedPage
-        x:206; y:prefs.bodyTop; width:parent.width-x-2; height:parent.height-y-4
-        sourceComponent: Component {
-            SettingsView {
-                objectName:"integratedSettings"
-                embedded:true
-                viewerKeys:ui.o.viewerKeys
-                bridge:settingsBridge
-                currentIndex:prefs.page===9?2:(prefs.sub[0]||0)
-                onCurrentIndexChanged:settingsBridge.cancelCapture()
-                Component.onDestruction:settingsBridge.cancelCapture()
+            Heading {
+                visible: !!text
+                text: ({1:ui.t("分组与预览","Groups and previews"),
+                        4:ui.t("看图备用键","Viewer shortcuts"),
+                        7:ui.t("分类目录与操作","Category folders"),
+                        8:ui.t("配置与重置","Reset options")})[prefs.page] || ""
+            }
+            Loader {
+                active: prefs.extraSection >= 0
+                visible: active
+                width: scroll.width
+                sourceComponent: Component {
+                    SettingsView {
+                        objectName:"integratedSettings"
+                        embedded:true
+                        viewerKeys:ui.o.viewerKeys
+                        bridge:settingsBridge
+                        currentIndex:Math.max(0,prefs.extraSection)
+                        onCurrentIndexChanged:settingsBridge.cancelCapture()
+                        Component.onDestruction:settingsBridge.cancelCapture()
+                    }
+                }
             }
         }
     }

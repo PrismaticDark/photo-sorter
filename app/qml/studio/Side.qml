@@ -15,7 +15,7 @@ Rectangle {
         return Object.keys(f).some(k=>Array.isArray(f[k])?f[k].length>0:!!f[k])
     }
     readonly property int matchedCount: (ui.st&&ui.st.visible)||0
-    color:ui.panel
+    color:ui.rail
     Rectangle {x:parent.width-1;width:1;height:parent.height;color:ui.line}
     component Line: Rectangle {
         property string label
