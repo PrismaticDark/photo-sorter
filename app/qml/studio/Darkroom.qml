@@ -531,22 +531,18 @@ Item {
                 size: bottom.compact ? 26 : 30
             }
             Divider {}
-            PillButton {
-                icon: "checkmark"
+            FlagButton {
+                flag: "pick"
                 label: ui.l("pick")+(bottom.wide && ui.o.hints && ui.o.keys.pick.length === 1 ? "   "+ui.o.keys.pick : "")
                 active: ui.cur.status === "pick"
                 tip: room.hint(active ? "clear" : "pick")
-                tone: ui.success
-                color: active ? "#17563f" : "transparent"
                 onHit: ui.run(active ? "clear" : "pick")
             }
-            PillButton {
-                icon: "dismiss"
+            FlagButton {
+                flag: "reject"
                 label: ui.l("reject")+(bottom.wide && ui.o.hints && ui.o.keys.reject.length === 1 ? "   "+ui.o.keys.reject : "")
                 active: ui.cur.status === "reject"
                 tip: room.hint(active ? "clear" : "reject")
-                tone: ui.danger
-                color: active ? "#692f39" : "transparent"
                 onHit: ui.run(active ? "clear" : "reject")
             }
             PillButton { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags") }

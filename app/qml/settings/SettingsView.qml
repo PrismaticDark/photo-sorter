@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import glass
 import settings
+import "../ProjectInfo.js" as Project
 
 /*
  * SettingsView —— 设置界面（根组件）。
@@ -1128,7 +1129,7 @@ Item {
                                 visible: !root.embedded
                                 id: aboutText
                                 width: parent.width
-                                text: "图片筛选器 · Sift"
+                                text: Project.name
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontCallout
                                 font.weight: Font.DemiBold
@@ -1149,7 +1150,7 @@ Item {
                                 visible: !root.embedded
                                 id: aboutSub
                                 width: parent.width
-                                text: "PySide6 + QML 本地照片筛选与调色工具。配置保存在用户目录下的 .photo_viewer/config.json，随时可以恢复默认。"
+                                text: "开发人员　" + Project.developer + "\n\n" + Project.description
                                 wrapMode: Text.WordWrap
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
@@ -1158,8 +1159,14 @@ Item {
 
                             GlassButton {
                                 visible: !root.embedded
+                                text: "项目主页　" + Project.homepage
+                                onClicked: Qt.openUrlExternally(Project.homepage)
+                            }
+
+                            GlassButton {
+                                visible: !root.embedded
                                 text: "反馈问题（GitHub）"
-                                onClicked: Qt.openUrlExternally("https://github.com/PrismaticDark/photo-sorter/issues")
+                                onClicked: Qt.openUrlExternally(Project.issues)
                             }
 
                             GlassButton {

@@ -15,6 +15,11 @@ import QtQuick
  */
 QtObject {
     id: t
+    function liquidHost(item) {
+        for (let node = item.parent; node; node = node.parent)
+            if ("liquidTexture" in node) return node
+        return null
+    }
 
     // =====================================================================
     // 主题（8 套，克制配色）

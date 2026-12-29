@@ -392,7 +392,7 @@ def fetch_models(config: AiConfig, timeout: float = 15.0) -> list[str]:
         url,
         headers={
             "Authorization": "Bearer " + api_key,
-            "User-Agent": "PhotoViewer/1.0",
+            "User-Agent": "PhotoSorter/2.1.0",
         },
         method="GET",
     )
@@ -499,7 +499,7 @@ def analyze_image(
             headers={
                 "Authorization": "Bearer " + api_key,
                 "Content-Type": "application/json",
-                "User-Agent": "PhotoViewer/1.0",
+                "User-Agent": "PhotoSorter/2.1.0",
             },
             method="POST",
         )

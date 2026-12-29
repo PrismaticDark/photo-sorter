@@ -38,7 +38,7 @@ void main() {
 
     // A soft moving source with a tighter reflection on curved surfaces.
     vec2 delta = p + body * 0.5 - light;
-    vec2 spot = delta / (vec2(min(75.0, body.x * 0.68), r * 1.28) * (1.0 - 0.18 * press));
+    vec2 spot = delta / (vec2(min(116.0, body.x * 0.92), r * 1.60) * (1.0 - 0.18 * press));
     float glint = exp(-dot(spot, spot)) * hover;
     float facing = max(dot(n, (light - body * 0.5) / vec2(max(stem, r), r)), 0.0);
     float reflection = glint * smoothstep(-0.48 * r, 0.0, d) * (0.25 + min(facing, 1.0));
@@ -65,17 +65,13 @@ void main() {
         float y = mod(uv.y * body.y + captions.y, captions.x);
         caption = smoothstep(-3.0, 3.0, y - (captions.x - captions.z));
     }
-    // Keep the centre clear. Add contrast only where the controls would disappear.
-    float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
-    float risk = mix(1.0-luma, luma, dark);
-    float guard = smoothstep(0.42, 0.95, risk) * 0.46;
     // Use the same optical density across the capsule. Only the UVs bend.
     float density = pow(1.0 - clarity, 1.75);
-    float strength = mix(density, 1.0, max(guard, caption * 0.78));
+    float strength = mix(density, 1.0, caption * 0.78);
     vec3 glass = scene - vec3(0.068, 0.052, 0.032) * (1.0 - dark);
     glass += vec3(0.058, 0.066, 0.082) * dark;
     vec3 col = mix(glass, tint, strength);
-    col = mix(col, vec3(0.88, 0.95, 1.0), glint * 0.14 + reflection * 0.29);
+    col = mix(col, vec3(0.88, 0.95, 1.0), glint * 0.21 + reflection * 0.40);
     col += vec3(0.019, 0.035, 0.058) * glint;
     // Two opposing arcs catch the light. A moving pointer shifts their direction.
     vec2 local = clamp((light - body*0.5) / vec2(max(stem, r), r), -1.0, 1.0);
@@ -84,7 +80,7 @@ void main() {
     float along = p.x / body.x;
     float arc = pow(abs(side), 4.0) * smoothstep(-0.26, 0.32, along * -sign(side));
     float flare = exp(-pow(abs(d + 1.15) / 0.95, 2.0));
-    float energy = arc * 0.50 + reflection * 0.66 + contrast * 0.42;
+    float energy = arc * 0.50 + reflection * 0.88 + contrast * 0.42;
     col = mix(col, vec3(0.95, 0.985, 1.0), flare * min(0.90, energy) * clarity);
     fragColor = vec4(clamp(col, 0.0, 1.0) * mask, mask + (1.0 - mask) * shadow) * qt_Opacity;
 }

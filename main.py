@@ -411,7 +411,7 @@ def main() -> int:
     if "--classic" not in sys.argv:
         from PySide6.QtQuickControls2 import QQuickStyle
         QQuickStyle.setStyle("Basic")
-    app.setApplicationName("图片查看器")
+    app.setApplicationName("图片筛选器")
     if sys.platform.startswith("win"):
         try:
             from PySide6.QtGui import QFont

@@ -40,6 +40,13 @@ T.AbstractButton {
         }
         Grid {
             id: label
+            readonly property Item capsule: Tokens.liquidHost(action)
+            layer.enabled: !!(capsule && capsule.liquidTexture)
+            layer.effect: LiquidInk {
+                subject: label
+                host: label.capsule
+                role: action.danger ? 2 : action.active ? 3 : 0
+            }
             anchors.centerIn: parent
             columns: action.stacked ? 1 : 3
             columnSpacing: 5

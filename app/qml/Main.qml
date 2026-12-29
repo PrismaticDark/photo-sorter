@@ -14,7 +14,7 @@ import glass
 ApplicationWindow {
     id: window
 
-    title: "图片查看器"
+    title: "图片筛选器"
     width: 1440
     height: 900
     minimumWidth: 1000

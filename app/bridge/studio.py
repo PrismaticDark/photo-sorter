@@ -233,8 +233,10 @@ class Studio(QObject):
         groups = {tuple(g) for g in self.groups.values() if len(g) > 1}
         selected = self._selection.intersection(self._positions)
         ratings = {self.records[i].get("stars", 0) for i in selected}
+        flags = {status(self._items[i], self.records[i]) for i in selected}
         return dict(self._breakdown, expandedStack=self._expanded_stack, revision=self._revision, focus=self._focus,
                     selected=len(selected), visible=len(self._ids), hiddenSelected=len(self._selection)-len(selected),
+                    selectedFlag=next(iter(flags)) if len(flags) == 1 else "",
                     rating=next(iter(ratings)) if len(ratings)==1 else 0, mixedRating=len(ratings)>1,
                     filters=self.tab.get("filters", {}), sort=self.tab.get("sort", 0),
                     stacks=len(groups),

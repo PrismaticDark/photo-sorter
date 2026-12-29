@@ -2963,6 +2963,9 @@ Item {
             spacing: 3
 
             Text {
+                id: selectionSummary
+                layer.enabled: !!selectionBar.liquidTexture
+                layer.effect: LiquidInk { subject: selectionSummary; host: selectionBar; role: 0 }
                 text: root.selectionCount > 0 ? ("已选 " + root.selectionCount + " 项") : "已选 1 个文件夹"
                 font.family: Tokens.fontFamily
                 font.pixelSize: Tokens.fontBody
@@ -3129,6 +3132,9 @@ Item {
         }
 
         Column {
+            id: statusSummary
+            layer.enabled: !!statusBar.liquidTexture
+            layer.effect: LiquidInk { subject: statusSummary; host: statusBar; role: 0 }
             anchors.left: statusTools.right
             anchors.leftMargin: 16
             anchors.right: parent.right

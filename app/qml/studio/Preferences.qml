@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import settings
+import "../ProjectInfo.js" as Project
 import glass as Glass
 import "Words.js" as Words
 
@@ -412,7 +413,7 @@ Item {
                     onActiveFocusChanged:if(activeFocus)Studio.bind("")
                     onTextChanged:scroll.contentY=0
                 }
-                Option {field:"scheme";label:ui.t("快捷键方案","Scheme");values:["Sift","Lightroom","Photo Mechanic"]}
+                Option {field:"scheme";label:ui.t("快捷键方案","Scheme");values:[ui.t("图片筛选器","Photo Sorter"),"Lightroom","Photo Mechanic"]}
                 Row {
                     width:scroll.width
                     Txt {
@@ -483,7 +484,7 @@ Item {
             }
             Column {
                 visible:prefs.page>=6 && prefs.page<=8;spacing:12;width:scroll.width
-                Heading{visible:prefs.page!==6;text:prefs.page===8?"Sift · Photo Sorter    /    PySide6 + Qt Quick":ui.t("本地会话","Local session")}
+                Heading{visible:prefs.page!==6;text:prefs.page===8?Project.name:ui.t("本地会话","Local session")}
                 Txt{visible:prefs.page===7;width:scroll.width;wrapMode:Text.Wrap;text:ui.o.store;elide:Text.ElideNone}
                 Heading {visible:prefs.page===7;text:ui.t("导出","Export")}
                 Option {visible:prefs.page===7;field:"tagDirs";desc:ui.t("导出时按标签创建子文件夹，每个标签各存一份。","Export one copy per tag in separate folders.")}
@@ -502,8 +503,10 @@ Item {
                 }
                 Repeater {model:prefs.page===7?Object.keys(ui.o.offsets):[];Btn{required property string modelData;label:modelData+"   "+ui.o.offsets[modelData].toFixed(3)+" s  ×";onHit:{let a=Object.assign({},ui.o.offsets);delete a[modelData];ui.opt("offsets",a)}}}
                 Txt {visible:prefs.page===8;width:scroll.width;text:ui.t("版本 ","Version ")+(ui.o.version||"2.1.0");color:ui.muted}
-                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:12;text:ui.t("本地照片筛选与无损调色工具。遇到问题或有建议，欢迎在 GitHub 反馈。","Local photo culling and non-destructive grading. Feedback and issues are welcome on GitHub.")}
-                Btn {visible:prefs.page===8;label:ui.t("反馈问题（GitHub Issues）","Report an issue (GitHub)");onHit:Qt.openUrlExternally("https://github.com/PrismaticDark/photo-sorter/issues")}
+                Txt {visible:prefs.page===8;width:scroll.width;text:ui.t("开发人员　","Developer  ")+Project.developer}
+                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;text:ui.t(Project.description,Project.descriptionEn)}
+                Btn {visible:prefs.page===8;label:ui.t("项目主页　","Project  ")+Project.homepage;tone:ui.blue;onHit:Qt.openUrlExternally(Project.homepage)}
+                Btn {visible:prefs.page===8;label:ui.t("反馈问题（GitHub Issues）","Report an issue (GitHub)");onHit:Qt.openUrlExternally(Project.issues)}
                 Txt {visible:prefs.page===8;width:scroll.width;height:9}
                 Txt {visible:prefs.page===8;width:scroll.width;text:ui.t("可选组件检查","Optional components");font.bold:true;color:ui.muted;font.pixelSize:12}
                 Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:12;text:(ui.o.deps&&ui.o.deps.length)?ui.t("以下组件未安装，相关功能已降级：","Some components are missing; related features are limited:"):ui.t("所有可选组件均已就绪。","All optional components are available.")}

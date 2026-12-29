@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 Row {
     property color emptyTone: ui.dark ? "#d2d8e4" : "#506079"
@@ -8,6 +9,8 @@ Row {
     Repeater {
         model: 5
         Btn {
+            capsule: Tokens.liquidHost(this)
+            gold: parent.rating > index
             required property int index
             width: parent.size; height: width
             label: parent.rating>index ? "★" : "☆"

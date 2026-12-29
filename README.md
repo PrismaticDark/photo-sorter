@@ -1,4 +1,6 @@
-# 图片筛选器 Photo Sorter
+# 图片筛选器 · Photo Sorter
+
+开发人员　爱摄影的小白　·　[项目主页](https://github.com/PrismaticDark/photo-sorter)　·　[问题反馈](https://github.com/PrismaticDark/photo-sorter/issues)
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
@@ -97,7 +99,7 @@
 
      装完再双击 `启动.bat`。
    - 缺少 `rawpy` / `pillow_heif` / `send2trash` 等**可选**依赖时，只提示 `提示：缺少可选依赖 ……，相关功能会受限或降级。`，不会拦截启动；需要完整功能时再按提示安装。
-3. 正常情况会打开主窗口（标题「图片查看器」），同时保留一个控制台窗口用于显示日志与报错。
+3. 正常情况会打开主窗口（标题「图片筛选器」），同时保留一个控制台窗口用于显示日志与报错。
 
 配置文件位置：`%USERPROFILE%\.photo_viewer\config.json`（主题、快捷键、收藏目录、阈值等都在里面，改动会自动保存）。
 

@@ -1,7 +1,7 @@
 import QtQuick
 import glass
 
-// 只采样独立的内容层。前景图标、文字不经过离屏纹理或折射。
+// Foreground uses undistorted coordinates, independently of refraction.
 Item {
     id: root
     required property Item backdrop
@@ -22,6 +22,8 @@ Item {
     Behavior on lightX { enabled: root.hoverAmount > 0; SmoothedAnimation { velocity: 3200; duration: 85 } }
     Behavior on lightY { enabled: root.hoverAmount > 0; SmoothedAnimation { velocity: 1600; duration: 85 } }
 
+    // Only the optical layer is shared. Controls keep their own fills and hit areas.
+    readonly property Item liquidTexture: useShader ? glass : null
     HoverHandler {
         id: hover
         function track() {
@@ -55,6 +57,8 @@ Item {
         anchors.margins: -18
         fragmentShader: "shaders/LiquidCapsule.frag.qsb"
         property var source: capture
+        layer.enabled: root.useShader
+        layer.smooth: true
         property vector2d size: Qt.vector2d(width, height)
         property vector2d body: Qt.vector2d(root.width, root.height)
         property color base: Tokens.bg
@@ -87,7 +91,7 @@ Item {
             radius: height/2
             readonly property real density: Math.pow(1-root.clarity, 1.75)
             color: Qt.alpha(Tokens.dark ? "#485266" : "#d1deec",
-                            density+(1-density)*(Tokens.dark ? .24 : .09))
+                            density+(1-density)*(Tokens.dark ? .84 : .82))
         }
         Canvas {
             anchors.fill: parent
@@ -102,8 +106,8 @@ Item {
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 const r = height/2
-                const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(84, width*.8))
-                glow.addColorStop(0, "#42deefff")
+                const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(128, width*.95))
+                glow.addColorStop(0, "#64deefff")
                 glow.addColorStop(1, "#00deefff")
                 ctx.fillStyle = glow
                 ctx.beginPath()

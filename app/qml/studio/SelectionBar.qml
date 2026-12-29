@@ -5,17 +5,24 @@ import glass
 LiquidCapsule {
     id:dock
     readonly property bool selected:ui.st.selected>0
+    readonly property string currentFlag: selected ? (ui.st.selectedFlag || "") : (ui.cur.status || "")
     readonly property bool wide:width>935
     Row {
         visible:dock.selected;x:12;y:12;spacing:4
         PillButton {icon:"dismiss";glyph:15;tip:ui.t("取消选择","Deselect")+"   Esc";onHit:Studio.select(0,0)}
         Txt {
+            id: selectedCount
+            layer.enabled: !!dock.liquidTexture
+            layer.effect: LiquidInk { subject: selectedCount; host: dock; role: 3 }
             text:ui.t("已选 ","Selected ")+ui.st.selected+ui.t(" 张","")
             color:ui.blue;font.bold:true;height:32
         }
         PillButton {visible:dock.wide;label:ui.l("all");tone:ui.ink;onHit:Studio.select(0,3)}
     }
     Column {
+        id: fileInfo
+        layer.enabled: !!dock.liquidTexture
+        layer.effect: LiquidInk { subject: fileInfo; host: dock; role: 0 }
         visible:!dock.selected;x:16;anchors.verticalCenter:parent.verticalCenter;width:Math.max(1,commands.x-x-8);spacing:2
         Txt {
             width:parent.width;elide:Text.ElideMiddle;height:21;font.bold:true
@@ -45,13 +52,13 @@ LiquidCapsule {
             tip:ui.l("star0")+"   "+ui.o.keys.star0;onHit:ui.run("star0")
         }
         Rectangle {width:1;height:20;y:6;color:ui.line}
-        PillButton {
-            icon:"checkmark";tone:ui.success;color:Qt.alpha(ui.success,.115)
+        FlagButton {
+            flag:"pick";active:dock.currentFlag===flag
             label:ui.l("pick")+(dock.wide&&ui.o.hints?"  "+ui.o.keys.pick:"");px:12;glyph:15;bold:true
             tip:ui.l("pick")+"   "+ui.o.keys.pick;onHit:ui.run("pick")
         }
-        PillButton {
-            icon:"dismiss";tone:ui.danger;color:Qt.alpha(ui.danger,.11)
+        FlagButton {
+            flag:"reject";active:dock.currentFlag===flag
             label:ui.l("reject")+(dock.wide&&ui.o.hints?"  "+ui.o.keys.reject:"");px:12;glyph:14;bold:true
             tip:ui.l("reject")+"   "+ui.o.keys.reject;onHit:ui.run("reject")
         }

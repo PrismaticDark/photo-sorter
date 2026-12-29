@@ -1,7 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import glass
 Rectangle {
     id: b
+    property Item capsule: null
+    property bool gold: false
     property string label
     property string icon
     property string tip
@@ -25,7 +28,7 @@ Rectangle {
     width: implicitLabelWidth
     height: 32
     radius: Math.min(height/2,chip ? 12 : 8)
-    color: solid ? ui.solidBlue : active ? ui.tint : mouse.containsMouse ? ui.hover : "transparent"
+    color: solid ? ui.solidBlue : active ? (capsule ? Qt.alpha(ui.blue,.17) : ui.tint) : mouse.containsMouse ? (capsule ? Qt.alpha(ui.blue,.09) : ui.hover) : "transparent"
     opacity: enabled ? 1 : 0.49
     Rectangle {
         anchors.fill:parent;radius:b.radius;color:"transparent";border.color:ui.blue;border.width:2
@@ -42,6 +45,13 @@ Rectangle {
     }
     Row {
         id: line
+        layer.enabled: !!(b.capsule && b.capsule.liquidTexture && !b.solid)
+        layer.effect: LiquidInk {
+            subject: line
+            host: b.capsule
+            role: b.gold ? 4 : Qt.colorEqual(b.tone,ui.success) ? 1
+                : Qt.colorEqual(b.tone,ui.danger) ? 2 : b.active ? 3 : 0
+        }
         scale: mouse.pressed ? 0.975 : 1
         Behavior on scale {
             NumberAnimation {

@@ -1,4 +1,4 @@
-# 图片查看器（PySide6 + QML）第三方依赖清单
+# 图片筛选器（PySide6 + QML）第三方依赖清单
 # 版本为本机实际安装版本（用 importlib.metadata.version() 查询），请勿凭记忆修改。
 #
 # PySide6                 —— Qt6 / QML 界面框架（含 Widgets、Quick、Qml、QuickWidgets 等）
