@@ -12,7 +12,7 @@ TextField {
     selectByMouse: true
     background: Rectangle {
         color: ui.tile
-        radius: input.search ? 15 : 9
+        radius: 8
         border.color: input.activeFocus ? ui.blue : "transparent"
         border.width: 1.5
     }

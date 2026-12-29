@@ -2508,6 +2508,7 @@ Item {
             }
         }
         onDoubleClicked: function(mouse) {
+            if (mouse.button !== Qt.LeftButton || mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier)) return;
             var hit = root.hitItemIndex(mouse.x, mouse.y);
             var entry = root.displayItems[hit];
             if (!entry || dragged || pressedIndex !== hit) {
@@ -2892,7 +2893,8 @@ Item {
                         else
                             root.selectOne(idx, (mouse.modifiers & Qt.ControlModifier) !== 0);
                     }
-                    onDoubleClicked: {
+                    onDoubleClicked: function(mouse) {
+                        if (mouse.button !== Qt.LeftButton || mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier)) return;
                         if (listRow.isFolder) {
                             root.navDir = 1;
                             root.navTo(modelData.path);

@@ -586,6 +586,17 @@ class SettingsBridge(QObject):
     favoriteRoot = Property(str, _get_favorite_root, notify=favoriteRootChanged)
     largeFileMb = Property(int, _get_large_file_mb, notify=largeFileMbChanged)
     thumbCacheMb = Property(int, _get_thumb_cache_mb, notify=thumbCacheMbChanged)
+    lightTone = Property(int, lambda self: getattr(self._config, "light_tone", 50), notify=settingsChanged)
+    darkTone = Property(int, lambda self: getattr(self._config, "dark_tone", 50), notify=settingsChanged)
+
+    @Slot(bool, int)
+    def setTone(self, dark, value):
+        if self._config is None:
+            return
+        setattr(self._config, "dark_tone" if dark else "light_tone", max(0, min(100, value)))
+        self._save()
+        self.settingsChanged.emit()
+
     appearanceMode = Property(str, _get_appearance_mode, notify=appearanceModeChanged)
     navSide = Property(str, _get_nav_side, notify=navSideChanged)
     navShowViewer = Property(bool, _get_nav_show_viewer,

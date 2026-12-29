@@ -18,6 +18,7 @@ import review
  */
 Item {
     id: root
+    property bool deletionOnly: false
 
     anchors.fill: parent
     visible: false
@@ -203,7 +204,7 @@ Item {
         if (hasDeletes)
             tiles.push({ label: "删除合计", value: formatSize(delStats.bytes),
                          hint: recycleCount > 0 ? ("回收站 " + recycleCount) : "", tone: "normal" });
-        else
+        else if (hasFavorites)
             tiles.push({ label: "归档合计", value: formatSize(favoriteBytes),
                          hint: favoriteCount > 0 ? ("共 " + favoriteCount + " 项") : "", tone: "normal" });
         return tiles;
@@ -334,7 +335,7 @@ Item {
                 }
                 Text {
                     text: root.hasWork
-                          ? ("待处理 " + root.totalCount + " 项 · 点击查看大图，悬停按住空格可临时预览")
+                          ? ("当前目录全部待处理文件 " + root.totalCount + " 项，含筛选外文件。配对文件需分别撤回。")
                           : "当前没有待处理的照片"
                     font.family: Tokens.fontFamily
                     font.pixelSize: Tokens.fontFootnote
@@ -465,14 +466,14 @@ Item {
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: "没有待处理的照片"
+                                text: root.deletionOnly ? "没有待删除的照片" : "没有待处理的照片"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontTitle3
                                 color: Tokens.textPrimary
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: "在照片工作区框选后标记「排除」或「入选」，回这里统一核对"
+                                text: root.deletionOnly ? "标记为「排除」的照片会出现在这里" : "在照片工作区框选后标记「排除」或「入选」，回这里统一核对"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
                                 color: Tokens.textSecondary
@@ -497,6 +498,7 @@ Item {
                         onHoverPhoto: mid => root.hoverId = mid
                         onPreviewRequested: mid => root.openPreview(mid, false)
                         width: sections.width
+                        visible: root.hasFavorites
                         title: "待归档"
                         subtitle: "复制会保留原文件，移动会在校验通过后删除原文件"
                         entries: root.favoriteEntries
@@ -512,7 +514,7 @@ Item {
                         width: sections.width
                         visible: root.hasLarge
                         title: "大文件"
-                        subtitle: "超过阈值的文件需要单独授权，复制入选照片会保留原文件"
+                        subtitle: root.deletionOnly ? "超过阈值的文件需要单独授权" : "超过阈值的文件需要单独授权，复制入选照片会保留原文件"
                         entries: root.largeEntries
                         warn: root.hasLarge
                         onUnmarkRequested: function (path) {

@@ -26,6 +26,9 @@ Item {
 
     property var bridge: null
     property bool active: false
+    // Zero retains the classic viewer's unrestricted fit.
+    property real pixelDensityLimit: 0
+    onPixelDensityLimitChanged: if (active) Qt.callLater(reconcile)
 
     // ring = 圆环粗选片；detail = 单张详细预览
     property string mode: "ring"
@@ -217,7 +220,7 @@ Item {
     function fitDetailW(a) { return _fitDims(a, 0.94, 0.90)[0]; }
     function fitDetailH(a) { return _fitDims(a, 0.94, 0.90)[1]; }
 
-    function _recomputeGeom() {
+    function _recomputeGeom(originalWidths) {
         var W = Math.max(1, ring.width);
         var wArr = [1, 1, 1, 1, 1];
         var hArr = [1, 1, 1, 1, 1];
@@ -228,6 +231,11 @@ Item {
             var a = Number(ring.slotAspect[k]) || 1.3333334;
             var r = ring._fitDims(a, 0.80, 0.84);
             var rd = ring._fitDims(a, 0.94, 0.90);
+            if (pixelDensityLimit > 0 && originalWidths[k] > 0) {
+                const limit = originalWidths[k] / pixelDensityLimit
+                if (r[0] > limit) r = [limit, limit / a]
+                if (rd[0] > limit) rd = [limit, limit / a]
+            }
             wArr[k] = r[0];
             hArr[k] = r[1];
             dwArr[k] = rd[0];
@@ -485,6 +493,7 @@ Item {
         var idxArr = [-1, -1, -1, -1, -1];
         var posArr = [0, 0, 0, 0, 0];
         var urlArr = ["", "", "", "", ""];
+        var originalWidths = [];
         var aspArr = [1.3333, 1.3333, 1.3333, 1.3333, 1.3333];
         var kindArr = ["image", "image", "image", "image", "image"];
         var animArr = ["", "", "", "", ""];
@@ -556,6 +565,7 @@ Item {
                 posArr[k] = ring._logicalPosFor(id);
                 var w = Number(meta.width || 0);
                 var h = Number(meta.height || 0);
+                if (w > 0 && h > 0) originalWidths[k] = w;
                 aspArr[k] = (w > 0 && h > 0) ? (w / h) : 1.3333334;
                 kindArr[k] = String(meta.kind || "image");
                 animArr[k] = String(meta.animationSource || "");
@@ -567,7 +577,7 @@ Item {
         ring.slotAspect = aspArr;
         ring.slotKind = kindArr;
         ring.slotAnim = animArr;
-        ring._recomputeGeom();
+        ring._recomputeGeom(originalWidths);
         ring._syncCards();
     }
 

@@ -4,14 +4,13 @@ import "Words.js" as Words
 import QtQuick.Window
 import QtQuick.Effects
 import glass
-import settings
 import review
 ApplicationWindow {
     id: ui
-    title: "图片筛选器"
+    title: (nav.name ? nav.name+"  ·  " : "") + t("图片筛选器","Photo Sorter")
     HdrWindow {}
     visible: true
-    width: 1340; height: 850
+    width: 1440; height: 900
     minimumWidth: 1000; minimumHeight: 640
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     readonly property real factor: Math.min(1.12, Math.max(1, Math.min(width/1530,height/920)))
@@ -20,21 +19,25 @@ ApplicationWindow {
     readonly property var v: Studio.view
     readonly property var nav: Studio.nav
     readonly property bool viewing: v.mode!=="grid"
-    readonly property bool dark: viewing || (o.theme===0 ? o.systemDark : o.theme===2)
-    readonly property color ink: dark ? "#f3f3f7" : "#17171d"
-    readonly property color muted: dark ? "#b4b9c6" : "#535e72"
-    readonly property color blue: dark ? "#74b5ff" : "#075bcf"
-    readonly property color solidBlue: dark ? "#1562ce" : "#075bcf"
-    readonly property color panel: dark ? "#191c24" : "#fcfdff"
-    readonly property color tile: dark ? "#292e39" : "#e9eef6"
-    readonly property color hover: dark ? "#38383f" : "#dedfe6"
-    readonly property color tint: dark ? "#153555" : "#dfedff"
-    readonly property color line: dark ? "#33333a" : "#dedee5"
+    readonly property bool dark: (viewing && modal!=="settings") || (o.theme===0 ? o.systemDark : o.theme===2)
+    readonly property color ink: dark ? "#f2f4f8" : "#182235"
+    readonly property color muted: dark ? "#adb7c7" : "#596880"
+    readonly property color accent: Tokens.themes[settingsBridge.theme].accent
+    readonly property color blue: dark ? Qt.tint(accent,"#66ffffff") : Qt.darker(accent,1.22)
+    readonly property color solidBlue: Qt.darker(accent,1.20)
+    readonly property color panel: Tokens.surface
+    readonly property color tile: Tokens.shade(dark ? "#282b30" : "#f2f4f7",dark)
+    readonly property color hover: Qt.tint(tile,Qt.alpha(ink,.07))
+    readonly property color tint: Qt.tint(panel,Qt.alpha(accent,dark ? .28 : .13))
+    readonly property color line: Qt.tint(panel,Qt.alpha(ink,.14))
+    readonly property color success: dark ? "#54d5a0" : "#087751"
+    readonly property color danger: dark ? "#ff8b88" : "#c33740"
     readonly property var cur: { st.revision; return Studio.photo(viewing ? v.mid : st.focus) }
     property string modal: ""
     property string dialogKind: ""
     property var pendingDialog: null
     property int page: 0
+    property bool categoryReview:false
     property bool playing: false
     property bool forced: false
     property bool peaking: false
@@ -46,12 +49,17 @@ ApplicationWindow {
     property bool showAF: false
     property bool linked: true
     property int previousView: Window.Windowed
-    color: viewing ? "#070709" : dark ? "#101014" : "#eef2f8"
+    color: viewing ? "#0b0c0f" : Tokens.bg
     function t(a,b){return o.english ? b : a}
     function l(k){return Words.name(k,o.english)}
     function opt(k,val){Studio.option(k,val)}
     function toggle(k){opt(k,!o[k])}
-    function pop(k){modal=k}
+    property var menuAnchor: null
+    function focusStage(){stage.forceActiveFocus()}
+    function pop(k,anchor){
+        menuAnchor=anchor ? anchor.mapToItem(stage,0,0,anchor.width,anchor.height) : null
+        modal=k
+    }
     function toast(text,ms){ notice.text=text; fade.interval=ms||3200; fade.restart() }
     function presentDialog(){
         let d=pendingDialog
@@ -68,6 +76,10 @@ ApplicationWindow {
         promptDialog.visible=true
     }
     function maximize(){ if(visibility===Window.Maximized)showNormal();else showMaximized() }
+    readonly property var settingsPages: ["general","library","viewer","info","shortcuts","filters","editor","storage","about","performance"]
+    function showGradedPhoto() {
+        if (room.item && v.mode==="single") room.item.openDetail()
+    }
     function settings(n){page=n; pop("settings")}
     function leaveOverlay(){pop(""); stage.forceActiveFocus()}
     // 快速指令统一由窗口上下文执行：指令面板会随 leaveOverlay() 被销毁，
@@ -76,19 +88,24 @@ ApplicationWindow {
         let i=key.indexOf(":")
         if(i<0){run(key);return}
         let field=key.slice(0,i),value=key.slice(i+1)
-        if(field==="page"){settings(["general","library","viewer","info","shortcuts","filters","editor","storage","about"].indexOf(value));return}
+        if(field==="page"){settings(settingsPages.indexOf(value));return}
         leaveOverlay()
         if(field==="replace")Studio.replaceSlot(Number(value))
         else if(field==="external")Studio.editCopy()
         else if(field==="peaking"){peaking=!peaking;if(!viewing)Studio.show(0)}
         else if(field==="stars"){Studio.leave();Studio.filter(field,Number(value))}
         else if(field==="file")Studio.goFile(Number(value))
-        else if(field==="look")Studio.setLook(value)
+        else if(field==="look"){Studio.setLook(value);showGradedPhoto()}
         else if(field==="opt")toggle(value)
         else{Studio.leave();Studio.filter(field,value)}
     }
     function run(k){
         if(promptDialog.visible){ if(k==="back")promptDialog.cancel(); return }
+        if(exitCheck.visible){ if(k==="back")exitCheck.cancel(); return }
+        if(modal==="edit" && (k==="back"||k==="palette") && overlayLoader.item){
+            overlayLoader.item.requestClose(k==="palette"?k:"")
+            return
+        }
         let openMenu = viewing ? (room.item || null) : (library.item || null)
         if(openMenu && openMenu.menuOpen){
             openMenu.closeMenu()
@@ -104,17 +121,23 @@ ApplicationWindow {
             }
             return
         }
-        if(modal==="advanced"){if(k==="back")advanced.close();return}
         if(k==="back"){
             if(modal){leaveOverlay();return}
             if(library.item && library.item.searching){stage.forceActiveFocus();return}
             if(playing){playing=false;return}
-            if(viewing){if(v.mode==="pk")toast(t("已暂停淘汰赛，按 C 继续","Paused · C to resume"));Studio.leave();return}
-            if(st.selected)Studio.select(0,0)
-            else if(nav.crumbs.length>1)Studio.navigate(nav.crumbs[nav.crumbs.length-2].path)
+            if(viewing && room.item && room.item.returnToRing())return
+            if(viewing){if(v.mode==="pk")toast(t("淘汰赛已暂停，继续请按 ","Paused · Resume with ")+o.keys.resume);Studio.leave();return}
+            if(st.expandedStack){Studio.expandStack(0,false);return}
+            if(st.selected || st.hiddenSelected)Studio.select(0,0)
+            else if(st.filters.search)Studio.filter("search","")
             return
         }
         leaveOverlay()
+        if(k.startsWith("grid:")){if(!viewing)library.item.move(k.slice(5));return}
+        if(!nav.root && !["folder","file","palette","settings","shortcuts","full","tab"].includes(k)){
+            toast(t("请先打开照片或文件夹","Open a photo or folder first"));return
+        }
+        if(App.mediaModel.loading && !["folder","file","tab","settings","full"].includes(k))return
         if(k.startsWith("star")){Studio.rate("stars",Number(k.slice(4)));return}
         switch(k){
         case "folder":Studio.choose(false);break
@@ -123,17 +146,23 @@ ApplicationWindow {
         case "tab":Studio.nextTab();break
         case "settings":settings(0);break
         case "shortcuts":settings(4);break
-        case "advanced":pop(k);advanced.open("performance");break
-        case "review":processBridge.setReviewVisible(true);processBridge.refresh();pop(k);break
+        case "categories":case "review":
+            categoryReview=k==="categories"
+            Studio.reviewScope(categoryReview)
+            processBridge.setReviewVisible(true);pop("review");break
+        case "pending":Studio.rate("pending",0);break
         case "search":if(viewing)Studio.leave();library.item.search();break
         case "prev":case "next":Studio.step(k==="next"?1:-1);break
         case "after":case "before":Studio.groupStep(k==="after"?1:-1);break
         case "pick":case "reject":case "clear":Studio.rate(k,0);break
-        case "all":Studio.select(0,viewing?4:3);break
+        case "all":Studio.select(0,viewing?4:3);if(viewing)Studio.leave();break
         case "undo":case "redo":Studio.undo(k==="redo");break
         case "compare":playing=false;if(v.mode==="compare")Studio.show(v.mid);else Studio.compare();break
-        case "resume":Studio.select(0,0);Studio.compare();break
+        case "resume":
+            if(!st.paused){toast(t("没有已暂停的淘汰赛","No paused tournament"));break}
+            Studio.select(0,0);Studio.compare();break
         case "first":case "second":
+            if(!o.rounds){toast(t("请在图库设置中开启两轮选片","Enable two-pass culling in Library settings"));break}
             if(viewing)Studio.leave()
             if(o.rounds){
                 let key=k==="first"?"new":"pending"
@@ -145,22 +174,32 @@ ApplicationWindow {
         case "enter":case "space":
             if(v.mode==="pk")Studio.confirmWinner()
             else if(!viewing)Studio.show(0)
-            else if(room.item)room.item.space()
+            else if(room.item)room.item.space(k==="space")
             break
         case "play":if(v.mode==="pk"||v.mode==="compare")break;if(!viewing)Studio.show(0);playing=viewing&&!playing;break
         case "zoom":if(!viewing)Studio.show(0);if(room.item)room.item.zoom();break
         case "grid":Studio.leave();break
         case "filterSelection": Studio.leave();pop("selection");break
-        case "info":toggle("info");break
+        case "info":
+            if(room.item && room.item.ringMode){ room.item.openDetail(); opt("info",true) }
+            else toggle("info")
+            break
         case "sidebar":toggle("sidebar");break
-        case "film":toggle("strip");break
+        case "film":
+            if(room.item && room.item.ringMode && !room.item.stripVisible){ room.item.openDetail(); opt("strip",true) }
+            else toggle("strip")
+            break
         case "af":if(!viewing)Studio.show(0);if(viewing)showAF=!showAF;break
         case "full":if(visibility===Window.FullScreen)visibility=previousView;else{previousView=visibility;showFullScreen()}break
         case "copy":Studio.copyEdits();break
         case "rotate":Studio.rotate();break
         case "raw":Studio.findRaw();break
         case "align":if(Studio.alignment().target)pop("align");else Studio.align();break
-        case "edit":case "filters":if(!viewing || v.mode!=="single")Studio.show(viewing?v.mid:0);if(viewing)pop(k);else toast(t("请先打开一张照片","Open a photo first"));break
+        case "edit":case "filters":
+            if(cur.kind==="video"){toast(t("视频不支持照片调整","Photo editing is unavailable for videos"));break}
+            if(!viewing || v.mode!=="single")Studio.show(viewing?v.mid:0)
+            if(viewing)pop(k);else toast(t("请先打开一张照片","Open a photo first"))
+            break
         default:pop(k)
         }
     }
@@ -177,7 +216,7 @@ ApplicationWindow {
         }
     }
     Timer{id:dialogDelay;interval:260;onTriggered:ui.presentDialog()}
-    Timer {running: ui.playing && !ui.modal; interval: ui.o.seconds*1000; repeat:true; onTriggered: {if(ui.v.index+1>=ui.st.visible)ui.playing=false;else Studio.step(1)}}
+    Timer {running: ui.playing && !ui.modal && !promptDialog.visible && ui.active; interval: ui.o.seconds*1000; repeat:true; onTriggered: {if(ui.v.index+1>=ui.st.visible)ui.playing=false;else Studio.step(1)}}
     Item {
         id: stage
         width: ui.width/ui.factor; height: ui.height/ui.factor
@@ -185,39 +224,12 @@ ApplicationWindow {
         Item {
             id: body
             anchors.fill: parent
-            enabled: !ui.modal
+            enabled: !ui.modal && !promptDialog.visible && !exitCheck.visible
             Loader {id: library; anchors.fill: parent; source:"Library.qml"; visible: !ui.viewing}
             Loader {id: room; anchors.fill: parent; source:"Darkroom.qml"; active: ui.viewing}
-            Item {
-                width: parent.width; height: 33
-                MouseArea {
-                    anchors.fill: parent
-                    onPressed: ui.startSystemMove()
-                    onDoubleClicked: ui.maximize()
-                }
-                Txt { x:13; height:parent.height; text:"S";font.pixelSize:17;font.bold:true;color:ui.blue
-                    Rectangle {width:3;height:3;radius:2;color:"#65cb75";x:8;y:11} }
-                Txt {x:31;height:parent.height;text:"图片筛选器";color:ui.muted;font.pixelSize:12}
-                ListView {
-                    x:110;width:parent.width-275;height:32;clip:true;orientation:ListView.Horizontal;spacing:3
-                    visible:count>1&&!ui.viewing;model:ui.nav.tabs
-                    delegate: Rectangle {
-                        required property var modelData
-                        height:27;y:3;width:144;radius:7;color:modelData.root===ui.nav.root?ui.panel:"transparent"
-                        Txt {x:10;height:27;width:103;text:modelData.name}
-                        MouseArea {anchors.fill: parent;onClicked:Studio.open(modelData.root)}
-                        Btn {anchors.right:parent.right;icon:"dismiss";height:27;glyph:12;onHit:Studio.closeTab(modelData.root)}
-                    }
-                }
-                Row {
-                    anchors.right:parent.right
-                    Btn {label:"−";width:46;height:32;onHit:ui.showMinimized()}
-                    Btn {label:ui.visibility===Window.Maximized?"❐":"□";width:46;height:32;onHit:ui.maximize()}
-                    Btn {icon:"dismiss";glyph:13;width:46;height:32;onHit:ui.close()}
-                }
-            }
+            TitleBar {}
         }
-        Loader {anchors.fill:parent;active:!!ui.modal&&!["review","advanced"].includes(ui.modal);source:"Overlay.qml"}
+        Loader {id:overlayLoader;anchors.fill:parent;active:!!ui.modal&&ui.modal!=="review";source:"Overlay.qml"}
         Rectangle {
             z:100;visible:fade.running;anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-128
             color:"#ed212126";radius:13;width:notice.width+36;height:notice.height+20
@@ -225,15 +237,23 @@ ApplicationWindow {
             Timer{id:fade;interval:3200}
         }
         DropArea {
-            anchors.fill:parent;enabled:!ui.modal
-            onDropped: d=>{if(d.hasUrls)for(let f of d.urls)Studio.open(String(f))}
+            id:fileDrop
+            anchors.fill:parent;enabled:!ui.modal&&!promptDialog.visible&&!exitCheck.visible
+            onEntered:d=>{d.accepted=d.hasUrls}
+            onDropped:d=>{if(d.hasUrls)Studio.openDropped(Array.from(d.urls,f=>String(f)))}
+            Rectangle {
+                visible:fileDrop.containsDrag;anchors.fill:parent;anchors.margins:8
+                color:Qt.alpha(ui.panel,0.94);border.width:2;border.color:ui.blue;radius:12
+                Txt {anchors.centerIn:parent;text:ui.t("松开以打开照片或文件夹","Drop to open photos or folders");font.pixelSize:22;font.bold:true}
+            }
         }
     }
-    SettingsDialog {id:advanced;onClosed:ui.leaveOverlay()}
     ReviewDialog {
-        id:review;bridge:processBridge;visible:ui.modal==="review";enabled:visible
+        id:review;deletionOnly:!ui.categoryReview;bridge:processBridge;visible:ui.modal==="review";enabled:visible
         onClosed:{
             processBridge.setReviewVisible(false)
+            if(ui.categoryReview)Studio.reviewScope(false)
+            ui.categoryReview=false
             ui.leaveOverlay()
             if(["done","cancelled","failed"].includes(processBridge.stage))Studio.refresh()
         }
@@ -268,6 +288,9 @@ ApplicationWindow {
     }
     Component.onCompleted:{
         Studio.setGpu(gpu)
+        Tokens.themeName=Qt.binding(() => settingsBridge.theme)
+        Tokens.lightTone=Qt.binding(() => settingsBridge.lightTone)
+        Tokens.darkTone=Qt.binding(() => settingsBridge.darkTone)
         Tokens.appearanceMode=Qt.binding(() => ui.dark ? "dark" : "light")
         let g=App.windowGeometry()
         if(g && g.width>0){x=g.x;y=g.y;width=g.width;height=g.height}

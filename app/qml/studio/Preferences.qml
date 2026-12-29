@@ -1,156 +1,271 @@
 import QtQuick
 import QtQuick.Controls
+import settings
+import glass as Glass
 import "Words.js" as Words
+
 Item {
     id: prefs
-    property var pages:["general","library","viewer","info","shortcuts","filters","editor","storage","about"]
-    property string expanded:""
-    property int page:ui.page
-    onPageChanged:{scroll.contentY=0;Studio.bind("")}
-    component Heading: Txt {height:30;color:ui.muted;font.pixelSize:12;font.bold:true;x:11}
+    implicitWidth: 1000
+    implicitHeight: 724
+    readonly property var pages: ui.settingsPages
+    readonly property int page: ui.page
+    readonly property var subpages: ({
+        0: [0, ui.t("外观与语言","Appearance"), ui.t("图库工具坞","Library dock")],
+        1: [4, ui.t("选片与文件","Culling"), ui.t("分组与预览","Groups and previews")],
+        4: [1, ui.t("常用按键","Commands"), ui.t("看图备用键","Viewer shortcuts")],
+        7: [3, ui.t("导出与校时","Export"), ui.t("分类目录与操作","Category folders")],
+        8: [5, ui.t("软件信息","Information"), ui.t("配置与重置","Reset options")]
+    })
+    readonly property var sub: subpages[page] || []
+    property bool secondary: false
+    readonly property bool embeddedPage: page===9 || (secondary && sub.length>0)
+    readonly property int bodyTop: sub.length ? 112 : 68
+    property string expanded: ""
+    property string confirmAction: ""
+    function changePage() {
+        scroll.contentY = 0
+        confirmAction = ""
+        Studio.bind("")
+    }
+    onPageChanged: { secondary=false; Qt.callLater(changePage) }
+    Component.onCompleted: forceActiveFocus()
+    component Heading: Txt {
+        x: 2; width: scroll.width - 8; height: Math.max(38, implicitHeight + 16)
+        color: ui.ink; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+    }
     component Block: Rectangle {
-        width:scroll.width;height:50;radius:12;color:ui.tile
+        width: scroll.width; height: 50; radius: 9; color: ui.tile
     }
     component Toggle: Rectangle {
+        id: sw
         property bool value
+        property string label
         signal hit()
-        width:40;height:24;radius:12;color:value?"#2bc94a":ui.dark?"#505058":"#d3d4da"
-        Rectangle {x:parent.value?18:2;Behavior on x{NumberAnimation{duration:220;easing.type:Easing.OutBack}} y:2;width:20;height:20;radius:10;color:"white";border.color:"#16000000"}
-        MouseArea {anchors.fill:parent;onClicked:parent.hit()}
+        width: 36; height: 21; radius: 11
+        color: value ? ui.solidBlue : ui.dark ? "#646e7c" : "#8995a8"
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: label
+        Accessible.checked: value
+        Accessible.onPressAction: hit()
+        Keys.onSpacePressed: hit()
+        Keys.onReturnPressed: hit()
+        Rectangle {
+            anchors.fill: parent; anchors.margins: -3
+            border.color: ui.blue; color: "transparent"; radius: 13; visible: sw.activeFocus
+        }
+        Rectangle {
+            x: sw.value ? 17 : 2; y: 2; width: 17; height: 17; radius: 9; color: "white"
+            Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        }
+        MouseArea { anchors.fill: parent; anchors.margins: -5; cursorShape: Qt.PointingHandCursor; onClicked: sw.hit() }
     }
     component Choice: Rectangle {
+        id: choiceGroup
         property string field
-        property var values:[]
-        property var numbers:[]
-        width:choices.width+4;height:30;radius:10;color:ui.dark?"#38383f":"#dcdde5"
+        property var values: []
+        property var numbers: []
+        width: choices.width + 6; height: 34; radius: 8; color: ui.line
         Row {
-            id:choices;x:2;y:1
+            id: choices
+            x: 3; y: 3
             Repeater {
-                model:parent.parent.values
+                model: choiceGroup.values
                 Btn {
                     required property int index
                     required property string modelData
-                    property var val:choices.parent.numbers.length?choices.parent.numbers[index]:index
-                    label:modelData;px:12;height:28;bold:ui.o[choices.parent.field]===val
-                    color:bold?ui.panel:"transparent";tone:bold?ui.ink:ui.muted
-                    onHit:ui.opt(choices.parent.field,val)
+                    readonly property var val: choiceGroup.numbers.length ? choiceGroup.numbers[index] : index
+                    label: modelData; px: 12; height: 28; radius: 6
+                    bold: ui.o[choiceGroup.field] === val
+                    color: bold ? ui.panel : "transparent"; tone: bold ? ui.blue : ui.muted
+                    onHit: { Studio.bind(""); ui.opt(choiceGroup.field, val) }
                 }
             }
         }
     }
     component Option: Block {
-        id:opt
+        id: opt
         property string field
-        property string label:ui.l(field)
+        property string label: ui.l(field)
         property string desc
-        property var values:[]
-        property var numbers:[]
-        height:desc?76:50
+        property var values: []
+        property var numbers: []
+        height: Math.max(58, words.implicitHeight + 26)
+        opacity: enabled ? 1 : 0.55
+        color: hit.containsMouse ? ui.hover : ui.tile
         Column {
-            x:14;anchors.verticalCenter:parent.verticalCenter;width:parent.width-(opt.values.length?choice.width:40)-42;spacing:4
-            Txt {width:parent.width;text:opt.label}
-            Txt {visible:!!opt.desc;width:parent.width;text:opt.desc;color:ui.muted;font.pixelSize:11;wrapMode:Text.Wrap}
+            id: words
+            x: 15; anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(120,opt.width - (opt.values.length ? choice.width : 40) - 52); spacing: 5
+            Txt { width: parent.width; text: opt.label; wrapMode: Text.Wrap; elide:Text.ElideNone }
+            Txt {
+                visible: !!opt.desc; width: parent.width; text: opt.desc
+                color: ui.muted; font.pixelSize: 12; wrapMode: Text.Wrap; elide: Text.ElideNone
+            }
         }
-        Toggle {visible:!opt.values.length;anchors.right:parent.right;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter;value:!!ui.o[opt.field];onHit:ui.toggle(opt.field)}
-        Choice {id:choice;visible:opt.values.length>0;anchors.right:parent.right;anchors.rightMargin:14;anchors.verticalCenter:parent.verticalCenter;values:opt.values;numbers:opt.numbers;field:opt.field}
+        MouseArea {
+            id: hit
+            anchors.fill: parent; enabled: !opt.values.length; hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor; onClicked: ui.toggle(opt.field)
+        }
+        Toggle {
+            visible: !opt.values.length; label: opt.label
+            anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
+            value: !!ui.o[opt.field]; onHit: ui.toggle(opt.field)
+        }
+        Choice {
+            id: choice
+            visible: opt.values.length > 0; anchors.right: parent.right; anchors.rightMargin: 13
+            anchors.verticalCenter: parent.verticalCenter; values: opt.values; numbers: opt.numbers; field: opt.field
+        }
     }
-    Txt {x:18;y:17;text:ui.l("settings");font.bold:true;font.pixelSize:17}
+    Txt { x: 22; y: 16; text: ui.l("settings"); font.bold: true; font.pixelSize: 19 }
     Column {
-        x:11;y:56;spacing:3
+        x: 11; y: 63; spacing: 3
         Repeater {
-            model:prefs.pages
+            model: [0,1,2,3,9,4,5,6,7,8]
             Item {
+                id: pageRow
                 required property int index
-                required property string modelData
-                width:169;height:index===5||index===7?45:34
-                Rectangle {
-                    anchors.bottom:parent.bottom;width:169;height:34;radius:8;color:index===prefs.page?ui.solidBlue:area.containsMouse?ui.tile:"transparent"
-                    Rectangle {
-                        x:9;y:6;width:22;height:22;radius:6
-                        color:["#3493ff","#05a58e","#6f66d9","#1dbd67","#ad4cc8","#ff8323","#fb6559","#399bd4","#85858d"][index]
-                        Ico {anchors.centerIn:parent;icon:["settings","grid","image","panel","list","filter","arrowupload","folder","info"][index];width:13;tint:"white"}
+                required property int modelData
+                readonly property bool current: modelData === prefs.page
+                width: 182; height: index === 5 || index === 9 ? 50 : 38
+                Rectangle { y: 4; height: 1; width: parent.width - 18; x: 9; visible: pageRow.height > 38; color: ui.line }
+                Btn {
+                    anchors.bottom: parent.bottom; width: parent.width; height: 38; radius: 8
+                    active: pageRow.current
+                    Accessible.name: ui.l(prefs.pages[pageRow.modelData])
+                    onHit: ui.page = pageRow.modelData
+                    Ico {
+                        x: 12; width: 17; anchors.verticalCenter: parent.verticalCenter
+                        icon: ["settings", "grid", "image", "panel", "list", "filter", "arrowupload", "folder", "info", "tune", "apps"][pageRow.modelData]
+                        tint: pageRow.current ? ui.blue : ui.muted
                     }
-                    Txt {x:39;height:34;text:ui.l(modelData);font.bold:index===prefs.page;color:index===prefs.page?"white":ui.ink}
-                    MouseArea {id:area;anchors.fill:parent;hoverEnabled:true;onClicked:ui.page=index}
+                    Txt {
+                        x: 42; height: parent.height; width: parent.width - x - 9
+                        text: ui.l(prefs.pages[pageRow.modelData]); font.bold: pageRow.current
+                        color: pageRow.current ? ui.blue : ui.ink
+                    }
                 }
             }
         }
     }
-    Btn {
-        anchors.left:parent.left;anchors.bottom:parent.bottom;anchors.leftMargin:11;anchors.bottomMargin:11
-        width:169;label:ui.l("advanced");tone:ui.blue
-        tip:ui.t("画质模式、原图/缓存、大文件阈值等高级选项","Quality mode, original decoding, cache and large-file threshold")
-        onHit:ui.run("advanced")
+    Rectangle { x: 204; y: 1; width: 1; height: parent.height - 2; color: ui.line }
+    Txt { x: 229; y: 18; text: ui.l(pages[page]); font.bold: true; font.pixelSize: 17 }
+    Txt {
+        anchors.right: parent.right; anchors.rightMargin: 65; height: 58; color: ui.muted
+        font.pixelSize: 12; text: ui.t("更改自动保存", "Changes save automatically")
     }
-    Rectangle {x:190;width:1;height:parent.height;color:ui.line}
-    Txt {x:212;y:16;text:ui.l(pages[page]);font.bold:true;font.pixelSize:15}
-    Btn {anchors.right:parent.right;anchors.rightMargin:16;y:13;width:28;height:28;chip:true;color:ui.tile;icon:"dismiss";glyph:13;onHit:ui.leaveOverlay()}
-    Rectangle {x:191;y:52;width:parent.width-x;height:1;color:ui.line}
+    Btn {
+        anchors.right: parent.right; anchors.rightMargin: 14; y: 13
+        icon: "dismiss"; glyph: 14; tip: ui.t("关闭设置", "Close settings") + "  Esc"
+        onHit: ui.leaveOverlay()
+    }
+    Rectangle { x: 205; y: 58; width: parent.width - x - 1; height: 1; color: ui.line }
+    Row {
+        visible: prefs.sub.length>0
+        x:229; y:68; spacing:6
+        Repeater {
+            model:prefs.sub.length?2:0
+            Btn {
+                required property int index
+                objectName:"settingsSection"+index
+                label:prefs.sub[index+1]||""
+                active:prefs.secondary===(index===1)
+                onHit:{ Studio.bind(""); prefs.secondary=index===1; scroll.contentY=0 }
+            }
+        }
+    }
     Flickable {
-        id:scroll;x:213;y:63;width:parent.width-x-22;height:parent.height-y-12;clip:true
-        contentHeight:content.height+20;boundsBehavior:Flickable.StopAtBounds
-        ScrollBar.vertical:ScrollBar{}
+        id: scroll
+        visible: !prefs.embeddedPage
+        x: 229; y: prefs.bodyTop; width: parent.width - x - 30; height: parent.height - y - 12
+        clip: true; contentWidth: width; contentHeight: content.implicitHeight + 24; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { parent: prefs; x: prefs.width - 16; y: scroll.y; height: scroll.height }
         Column {
-            id:content;width:parent.width;spacing:3
+            id: content
+            width: parent.width; spacing: 4
             Column {
-                visible:prefs.page===0;spacing:2
-                Heading{text:ui.t("外观","Appearance")}
-                Block {
-                    height:120
-                    Row {
-                        x:4;y:4
-                        Repeater {
-                            model:ui.t(["自动","浅色","深色"],["System","Light","Dark"])
-                            Rectangle {
-                                required property int index
-                                required property string modelData
-                                width:(scroll.width-8)/3;height:112;radius:8;color:ui.o.theme===index?ui.panel:"transparent";border.color:ui.o.theme===index?ui.line:"transparent"
-                                Rectangle {
-                                    y:10;anchors.horizontalCenter:parent.horizontalCenter;width:112;height:68;radius:5;color:index===2?"#3d4249":"#d8dce1"
-                                    Rectangle {x:21;y:10;width:91;height:58;color:index===2?"#1c1d23":"#fafafa"}
-                                    Rectangle {visible:index===0;x:56;width:56;height:68;color:"#202128"}
-                                    Row {
-                                        x:26;y:19;spacing:4
-                                        Repeater {
-                                            model:["#a5d5e3","#ecbb69","#c7c2f4"]
-                                            Rectangle {required property int index;required property string modelData;width:24;height:40;radius:2;color:modelData;clip:true
-                                                Rectangle {y:22;width:42;height:44;rotation:38;color:["#3c8178","#b0684a","#6972ac"][index]}}
-                                        }
-                                    }
-                                }
-                                Txt {y:84;anchors.horizontalCenter:parent.horizontalCenter;text:modelData;font.bold:ui.o.theme===index}
-                                MouseArea {anchors.fill:parent;onClicked:ui.opt("theme",index)}
-                            }
+                visible:prefs.page===0;spacing:5
+                width: scroll.width
+                Heading {text:ui.t("外观","Appearance")}
+                Option {
+                    field:"theme"; label:ui.t("明暗模式","Appearance mode")
+                    values:ui.t(["自动","浅色","深色"],["System","Light","Dark"])
+                    desc:ui.t("自动模式跟随系统。照片预览区保持深色。","System follows your device. The photo viewer stays dark.")
+                }
+                Repeater {
+                    model: 2
+                    Block {
+                        id: toneRow
+                        required property int index
+                        readonly property bool night: index === 1
+                        readonly property int level: night ? settingsBridge.darkTone : settingsBridge.lightTone
+                        height: 66
+                        Rectangle {
+                            x:16; y:15; width:48; height:36; radius:6; border.color:ui.line
+                            color:Glass.Tokens.shade(toneRow.night ? Glass.Tokens.theme.darkBg : Glass.Tokens.theme.lightBg,toneRow.night)
+                            Rectangle {x:7;y:8;width:26;height:5;radius:2;color:ui.accent}
+                            Rectangle {x:7;y:20;width:34;height:4;radius:2;color:toneRow.night?"#88ffffff":"#77000000"}
+                        }
+                        Txt {x:78;height:parent.height;width:150;text:toneRow.night?ui.t("深色界面亮度","Dark brightness"):ui.t("浅色界面亮度","Light brightness")}
+                        Skid {
+                            id:toneSlider
+                            x:235; width:parent.width-369; anchors.verticalCenter:parent.verticalCenter
+                            from:0;to:100;stepSize:1; value:toneRow.level
+                            onMoved:settingsBridge.setTone(toneRow.night,Math.round(value))
+                        }
+                        Txt {x:parent.width-120;width:42;height:parent.height;text:toneRow.level+"%";color:ui.muted}
+                        Btn {x:parent.width-76;width:64;y:17;label:ui.t("重置","Reset");enabled:toneRow.level!==50;onHit:settingsBridge.setTone(toneRow.night,50)}
+                    }
+                }
+                Heading {text:ui.t("主题色","Accent color")}
+                Grid {
+                    width:scroll.width; columns:4; spacing:8
+                    Repeater {
+                        model:settingsBridge.themeList
+                        Btn {
+                            id:swatch
+                            required property var modelData
+                            objectName:"theme_"+modelData.id
+                            width:Math.floor((scroll.width-24)/4);height:54;radius:10
+                            active:settingsBridge.theme===modelData.id
+                            color:active?ui.tint:ui.tile
+                            border.color:active?ui.blue:"transparent"
+                            Accessible.name:modelData.label
+                            Rectangle {x:12;y:15;width:24;height:24;radius:12;color:Glass.Tokens.themes[swatch.modelData.id].accent}
+                            Txt {x:46;height:parent.height;width:parent.width-72;text:swatch.modelData.label;font.bold:swatch.active}
+                            Ico {visible:swatch.active;icon:"checkmark";width:14;anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter;tint:ui.blue}
+                            onHit:settingsBridge.setTheme(modelData.id)
                         }
                     }
                 }
-                Item {width:1;height:9}
+                Heading {text:ui.t("语言与布局","Language and layout")}
                 Option {field:"language";label:ui.t("语言","Language");values:[ui.t("跟随系统","System"),"中文","English"]}
                 Option {field:"square";label:ui.t("网格视图","Grid layout");values:[ui.l("original"),ui.l("square")];numbers:[false,true]}
             }
             Column {
-                visible:prefs.page===1;spacing:1
+                width:scroll.width;visible:prefs.page===1;spacing:5
                 Heading{text:ui.t("选片","Culling")}
                 Option {field:"advance"}
-                Option {field:"rounds";desc:ui.t("两轮选片：Alt+1 先浏览“未浏览”，F 入选或 Alt+2 留待定；之后 Alt+2 集中回看待定。关闭后隐藏这些入口，已有记录保留。","Two-pass culling: Alt+1 browses “New”, F picks, Alt+2 marks “Pending”; Alt+2 then revisits pending shots. History is kept when disabled.")}
+                Option {
+                    field: "rounds"
+                    desc: ui.o.keys.first + ui.t(" 开始浏览未看过的照片。未做决定的照片会进入待定，按 ", " starts unseen photos. Viewed photos without flags become pending. Press ") + ui.o.keys.second + ui.t(" 集中复选。", " to review them.")
+                }
                 Option {field:"keep";desc:ui.t("暂时隐藏的照片会在重新显示时恢复选中。批量操作只处理当前显示的选中照片。","Batch actions only apply to visible selections.")}
                 Heading{text:ui.t("文件与文件夹","Files and folders")}
                 Option {field:"flat";values:ui.t(["树状","平铺"],["Tree","Flat"]);numbers:[false,true];desc:ui.t("树状逐层浏览，平铺显示所有子文件夹中的照片。","Flat mode includes all subfolders.")}
                 Option {field:"merge"}
-                Option {field:"raw";label:ui.t("RAW+JPG 优先显示 RAW 预览","Prefer RAW preview");desc:ui.t("关闭时显示相机直出的 JPG","Otherwise display the camera JPEG.")}
+                Option {field:"raw";enabled:ui.o.merge;label:ui.t("RAW+JPG 优先显示 RAW 预览","Prefer RAW preview");desc:ui.t("关闭时显示相机直出的 JPG","Otherwise display the camera JPEG.")}
                 Option {field:"fold"}
                 Option {field:"hints"}
             }
             Column {
-                visible:prefs.page===2;spacing:2
+                width:scroll.width;visible:prefs.page===2;spacing:5
                 Heading{text:ui.t("照片显示","Display")}
                 Option {field:"gpu";label:ui.t("GPU 实时调色","GPU grading");desc:ui.gpu?ui.t("已启用着色器预览","Shader preview enabled"):ui.t("正在使用 CPU 预览","CPU fallback")}
-                Option {field:"autoHide";label:ui.t("全屏时自动隐藏工具栏","Hide controls in full screen")}
                 Option {field:"hdr";label:ui.t("HDR 高光预览","HDR highlight preview");desc:ui.t("暗房使用 SDR 映射。点击 HDR 在支持的屏幕单独打开 scRGB 原片。","SDR in viewer. Use HDR for a separate scRGB preview on supported displays.")}
-                Block {
-                    Txt{x:14;height:50;text:ui.t("始终读取原图","Decode original")}
-                    Toggle {anchors.right:parent.right;anchors.rightMargin:14;y:13;value:settingsBridge.viewerOriginalNav;onHit:settingsBridge.setViewerOriginalNav(!value)}
-                }
                 Option {field:"enlarge"}
                 Option {field:"seconds";label:ui.t("幻灯片每张停留","Slideshow");values:["2 s","3 s","5 s","10 s"];numbers:[2,3,5,10]}
                 Heading{text:ui.t("鼠标与触控板","Mouse and trackpad")}
@@ -158,7 +273,7 @@ Item {
                 Option {field:"double";label:ui.t("双击照片","Double click");values:[ui.l("zoom"),ui.l("grid")];desc:ui.t("仅作用于预览界面：双击画面在缩放/还原之间切换，或直接返回网格。","Preview only: double-click toggles zoom or returns to the grid.")}
             }
             Column {
-                visible:prefs.page===3;spacing:6
+                width:scroll.width;visible:prefs.page===3;spacing:6
                 Heading {text:ui.t("拖动左侧手柄排序，点击模块选择显示字段。","Drag handles to reorder. Click a section to select fields.")}
                 Repeater {
                     id:sections;model:ui.o.modules
@@ -196,14 +311,21 @@ Item {
                                 rows.splice(to,0,rows.splice(index,1)[0]);ui.opt("modules",rows)
                             }
                         }
-                        Txt {x:53;height:46;text:Words.moduleName(key,ui.o.english)}
-                        Btn {x:46;width:parent.width-120;height:46;onHit:prefs.expanded=prefs.expanded===key?"":key}
-                        Toggle {x:parent.width-55;y:11;value:!ui.o.hidden.includes(key);onHit:prefs.hide(key)}
+                        Btn {
+                            x:46; width:parent.width-120; height:46
+                            enabled: ui.o.fields[section.key].length > 0
+                            Accessible.name: Words.moduleName(section.key,ui.o.english)
+                            opacity: 1
+                            onHit:prefs.expanded=prefs.expanded===section.key?"":section.key
+                            Txt {x:7;height:46;text:Words.moduleName(section.key,ui.o.english)}
+                            Ico {visible:parent.enabled;anchors.verticalCenter:parent.verticalCenter;x:parent.width-26;width:14;icon:prefs.expanded===section.key?"chevronup":"chevrondown";tint:ui.muted}
+                        }
+                        Toggle {label:Words.moduleName(section.key,ui.o.english);x:parent.width-55;y:12;value:!ui.o.hidden.includes(key);onHit:prefs.hide(key)}
                         Flow {
-                            id:fields;x:10;y:46;width:parent.width-20;visible:prefs.expanded===key
+                            id:fields;x:10;y:46;width:parent.width-20;spacing:4;visible:prefs.expanded===key
                             Repeater {
-                                model:ui.o.fields[section.key]
-                                Btn {required property string modelData;label:ui.l(modelData);active:!ui.o.hidden.includes(section.key+"."+modelData);onHit:prefs.hide(section.key+"."+modelData)}
+                                model:prefs.expanded===section.key?ui.o.fields[section.key]:[]
+                                Btn {required property string modelData;label:modelData==="folder"?ui.t("文件夹","Folder"):ui.l(modelData);active:!ui.o.hidden.includes(section.key+"."+modelData);onHit:prefs.hide(section.key+"."+modelData)}
                             }
                         }
                     }
@@ -211,67 +333,134 @@ Item {
                 Btn {label:ui.t("恢复默认","Reset");tone:ui.blue;onHit:{ui.opt("hidden",[]);ui.opt("modules",["hist","exposure","tags","camera","recipe","file","crop"])}}
             }
             Column {
-                visible:prefs.page===4;spacing:3
-                Field {id:find;width:scroll.width;search:true;placeholderText:ui.t("搜索快捷键…","Find shortcut…")}
+                width:scroll.width;visible:prefs.page===4;spacing:5
+                Field {
+                    id:find
+                    width:scroll.width; height:35; search:true
+                    placeholderText:ui.t("搜索命令或按键…","Search commands or shortcuts…")
+                    onActiveFocusChanged:if(activeFocus)Studio.bind("")
+                    onTextChanged:scroll.contentY=0
+                }
                 Option {field:"scheme";label:ui.t("快捷键方案","Scheme");values:["Sift","Lightroom","Photo Mechanic"]}
-                Btn {label:ui.t("恢复默认快捷键","Reset shortcuts");tone:ui.blue;onHit:ui.opt("bindings",{})}
+                Row {
+                    width:scroll.width
+                    Txt {
+                        width:parent.width-resetKeys.width; height:32; color:ui.muted; font.pixelSize:12
+                        text:ui.t("点击右侧按键即可修改","Click a shortcut to change it")
+                    }
+                    Btn {
+                        id:resetKeys
+                        readonly property bool armed:prefs.confirmAction==="bindings"
+                        label:armed?ui.t("确认恢复当前方案","Reset this scheme?"):ui.t("恢复当前方案默认值","Reset scheme")
+                        tone:armed?ui.danger:ui.blue
+                        enabled:Object.keys(ui.o.bindings[String(ui.o.scheme)]||{}).length>0
+                        onHit:{
+                            Studio.bind("")
+                            if(!armed){prefs.confirmAction="bindings";return}
+                            let all=Object.assign({},ui.o.bindings)
+                            delete all[String(ui.o.scheme)]
+                            prefs.confirmAction=""
+                            ui.opt("bindings",all)
+                        }
+                    }
+                }
                 Repeater {
-                    model:Object.keys(ui.o.keys).filter(k=>(ui.l(k)+ui.o.keys[k]).toLowerCase().includes(find.text.toLowerCase()))
+                    id:shortcuts
+                    model:prefs.page===4?ui.o.keyOrder.filter(k=>(ui.l(k)+" "+ui.o.keys[k]).toLowerCase().includes(find.text.trim().toLowerCase())):[]
                     Block {
                         required property string modelData
-                        Txt {x:14;height:50;text:ui.l(modelData)}
-                        Btn {anchors.right:parent.right;anchors.rightMargin:14;y:10
-                            label:active?ui.t("请按新键…（Esc 取消）","Press a new key… (Esc cancels)"):ui.o.keys[modelData]
-                            active:Studio.capturing===modelData;color:active?ui.tint:ui.hover
-                            onHit:{prefs.forceActiveFocus();Studio.bind(modelData)}}
+                        Txt {x:14;height:50;width:parent.width-keyButton.width-42;text:ui.l(modelData)}
+                        Btn {
+                            id:keyButton
+                            anchors.right:parent.right;anchors.rightMargin:14;y:9
+                            label:active?ui.t("请按新键…（Esc 取消）","Press a key… (Esc cancels)"):ui.o.keys[modelData]
+                            active:Studio.capturing===modelData;color:active?ui.tint:ui.panel
+                            onHit:{prefs.forceActiveFocus();prefs.confirmAction="";Studio.bind(active?"":modelData)}
+                        }
                     }
                 }
+                Txt {visible:!shortcuts.count;height:42;text:ui.t("没有找到匹配的快捷键","No matching shortcuts");color:ui.muted}
             }
             Column {
-                visible:prefs.page===5;spacing:4
-                Heading {text:"LUT  ·  .cube   .3dl   .png   .vlt"}
-                Btn {label:ui.t("提取尼康机内配方（JSON）","Extract Nikon settings (JSON)");onHit:Studio.extractRecipe()}
-                Btn {solid:true;label:ui.l("import");onHit:Studio.importLook()}
+                width:scroll.width;visible:prefs.page===5;spacing:4
+                Heading {text:ui.t("滤镜管理","Manage looks")}
+                Row {
+                    spacing:10
+                    Btn {solid:true;label:ui.l("import");onHit:Studio.importLook()}
+                    Btn {label:ui.t("提取尼康机内配方（JSON）","Extract Nikon settings (JSON)");onHit:Studio.extractRecipe()}
+                }
+                Txt {text:"LUT   ·   .cube    .3dl    .png    .vlt";color:ui.muted;height:30}
                 Repeater {
-                    model:ui.o.looks||[]
-                    Row {
+                    model:prefs.page===5?ui.o.looks||[]:[]
+                    Block {
+                        id:profile
                         required property string modelData
                         required property int index
-                        Btn {label:modelData;onHit:Studio.setLook(modelData)}
-                        Btn {visible:index>=7;icon:"dismiss";tip:ui.t("移出列表，保留文件","Remove from list");onHit:Studio.removeProfile(modelData)}
+                        Txt {x:13;height:parent.height;width:parent.width-150;text:profile.modelData;elide:Text.ElideMiddle}
+                        Row {
+                            anchors.right:parent.right;anchors.rightMargin:9;y:9
+                            Btn {
+                                enabled:!!ui.cur.mediaId&&ui.cur.kind!=="video"
+                                label:ui.t("应用","Apply");tone:ui.blue
+                                tip:ui.t("应用到当前照片或图库选中项","Apply to current file or library selection")
+                                onHit:{Studio.setLook(profile.modelData);ui.showGradedPhoto();ui.leaveOverlay()}
+                            }
+                            Btn {visible:profile.index>=7;icon:"dismiss";tip:ui.t("移出列表，保留文件","Remove from list");onHit:Studio.removeProfile(profile.modelData)}
+                        }
                     }
                 }
             }
             Column {
-                visible:prefs.page>=6;spacing:10
-                Heading{text:prefs.page===8?"Sift · Photo Sorter    /    PySide6 + Qt Quick":ui.t("本地会话","Local session")}
-                Txt{width:scroll.width;wrapMode:Text.Wrap;text:ui.o.store}
-                Option {visible:prefs.page===7;field:"tagDirs";desc:ui.t("导出原件或归档入选照片时，带标签的照片会按标签名在目标目录下建立子文件夹。","When exporting or archiving tagged photos, subfolders named after tags are created in the destination.")}
-                Txt {visible:prefs.page===7;width:scroll.width;elide:Text.ElideMiddle;text:ui.t("入选归档目录  ","Archive folder  ")+(settingsBridge.favoriteRoot||"—")}
-                Txt {visible:prefs.page===7;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:11;text:ui.t("用于核对清单里「入选」照片的复制或移动归档，不会自动整理未标记的照片。","Used for copying/moving picked photos from the review checklist; untagged, unmarked photos are never moved.")}
-                Btn {visible:prefs.page===7;label:ui.t("选择归档目录…","Choose archive folder…");onHit:settingsBridge.pickFavoriteRoot()}
-                Txt {visible:prefs.page===6;text:ui.o.editor||ui.t("请选择编辑软件","Choose an editor");width:scroll.width;elide:Text.ElideMiddle}
-                Btn {visible:prefs.page===6;label:ui.t("选择编辑软件…","Choose editor…");onHit:Studio.chooseEditor()}
-                Btn {visible:prefs.page===6;label:ui.t("编辑当前照片副本","Edit a copy");onHit:Studio.editCopy()}
-                Txt {visible:prefs.page===7;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:11;text:ui.t("机身偏移用于双机位校时：只影响排序和分组，不修改原片；重置后清除全部机身的校时记录。","Camera offsets align two bodies for sorting/grouping only; originals are untouched. Resetting clears every saved offset.")}
-                Btn {visible:prefs.page===7;label:ui.t("重置所有机身偏移","Reset camera offsets");onHit:ui.opt("offsets",{})}
+                visible:prefs.page>=6 && prefs.page<=8;spacing:12;width:scroll.width
+                Heading{visible:prefs.page!==6;text:prefs.page===8?"Sift · Photo Sorter    /    PySide6 + Qt Quick":ui.t("本地会话","Local session")}
+                Txt{visible:prefs.page===7;width:scroll.width;wrapMode:Text.Wrap;text:ui.o.store;elide:Text.ElideNone}
+                Heading {visible:prefs.page===7;text:ui.t("导出","Export")}
+                Option {visible:prefs.page===7;field:"tagDirs";desc:ui.t("导出时按标签创建子文件夹，每个标签各存一份。","Export one copy per tag in separate folders.")}
+                Heading {visible:prefs.page===7;text:ui.t("机身校时","Camera time offsets")}
+                Heading {visible:prefs.page===6;text:ui.t("外部编辑软件","External editor")}
+                Txt {visible:prefs.page===6;text:ui.o.editor||ui.t("请选择编辑软件","Choose an editor");width:scroll.width;wrapMode:Text.Wrap}
+                Btn {visible:prefs.page===6;solid:true;label:ui.t("选择编辑软件…","Choose editor…");onHit:Studio.chooseEditor()}
+                Btn {visible:prefs.page===6;enabled:!!ui.cur.mediaId;label:ui.t("编辑当前照片副本","Edit a copy");onHit:Studio.editCopy()}
+                Txt {visible:prefs.page===7;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:12;text:ui.t("机身偏移用于双机位校时：只影响排序和分组，不修改原片；重置后清除全部机身的校时记录。","Camera offsets align two bodies for sorting/grouping only; originals are untouched. Resetting clears every saved offset.")}
+                Btn {
+                    visible:prefs.page===7;enabled:Object.keys(ui.o.offsets).length>0
+                    readonly property bool armed:prefs.confirmAction==="offsets"
+                    label:armed?ui.t("确认清除全部偏移","Clear all offsets?"):ui.t("重置所有机身偏移","Reset camera offsets")
+                    tone:armed?ui.danger:ui.blue
+                    onHit:if(armed){prefs.confirmAction="";ui.opt("offsets",{})}else prefs.confirmAction="offsets"
+                }
                 Repeater {model:prefs.page===7?Object.keys(ui.o.offsets):[];Btn{required property string modelData;label:modelData+"   "+ui.o.offsets[modelData].toFixed(3)+" s  ×";onHit:{let a=Object.assign({},ui.o.offsets);delete a[modelData];ui.opt("offsets",a)}}}
                 Txt {visible:prefs.page===8;width:scroll.width;text:ui.t("版本 ","Version ")+(ui.o.version||"2.1.0");color:ui.muted}
-                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:11;text:ui.t("本地照片筛选与无损调色工具。遇到问题或有建议，欢迎在 GitHub 反馈。","Local photo culling and non-destructive grading. Feedback and issues are welcome on GitHub.")}
+                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:12;text:ui.t("本地照片筛选与无损调色工具。遇到问题或有建议，欢迎在 GitHub 反馈。","Local photo culling and non-destructive grading. Feedback and issues are welcome on GitHub.")}
                 Btn {visible:prefs.page===8;label:ui.t("反馈问题（GitHub Issues）","Report an issue (GitHub)");onHit:Qt.openUrlExternally("https://github.com/PrismaticDark/photo-sorter/issues")}
                 Txt {visible:prefs.page===8;width:scroll.width;height:9}
                 Txt {visible:prefs.page===8;width:scroll.width;text:ui.t("可选组件检查","Optional components");font.bold:true;color:ui.muted;font.pixelSize:12}
-                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:11;text:(ui.o.deps&&ui.o.deps.length)?ui.t("以下组件未安装，相关功能已降级：","Some components are missing; related features are limited:"):ui.t("所有可选组件均已就绪。","All optional components are available.")}
+                Txt {visible:prefs.page===8;width:scroll.width;wrapMode:Text.Wrap;color:ui.muted;font.pixelSize:12;text:(ui.o.deps&&ui.o.deps.length)?ui.t("以下组件未安装，相关功能已降级：","Some components are missing; related features are limited:"):ui.t("所有可选组件均已就绪。","All optional components are available.")}
                 Repeater {
                     model:prefs.page===8?(ui.o.deps||[]):[]
                     Column {
                         required property var modelData
                         width:scroll.width;spacing:2
                         Txt {text:modelData.name+"  ·  "+(modelData.impact||modelData.desc||"");width:parent.width}
-                        Txt {text:modelData.install;color:ui.blue;font.pixelSize:11;width:parent.width}
+                        Txt {text:modelData.install;color:ui.blue;font.pixelSize:12;width:parent.width}
                     }
                 }
-                Btn {visible:prefs.page===6;label:ui.l("export");onHit:ui.run("export")}
+
+            }
+        }
+    }
+    Loader {
+        active: prefs.embeddedPage
+        x:206; y:prefs.bodyTop; width:parent.width-x-2; height:parent.height-y-4
+        sourceComponent: Component {
+            SettingsView {
+                objectName:"integratedSettings"
+                embedded:true
+                viewerKeys:ui.o.viewerKeys
+                bridge:settingsBridge
+                currentIndex:prefs.page===9?2:(prefs.sub[0]||0)
+                onCurrentIndexChanged:settingsBridge.cancelCapture()
+                Component.onDestruction:settingsBridge.cancelCapture()
             }
         }
     }

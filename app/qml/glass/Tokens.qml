@@ -80,7 +80,7 @@ QtObject {
         ? themes[themeName] : themes["blueWhite"]
 
     readonly property bool dark:
-        appearanceMode === "dark" || (appearanceMode === "system" && (systemDark || (theme && theme.group === "深色")))
+        appearanceMode === "dark" || (appearanceMode === "system" && systemDark)
 
     readonly property string accentHex: theme.accent
 
@@ -89,13 +89,21 @@ QtObject {
     // =====================================================================
 
     // 页面底色（随主题微偏）
-    readonly property color bg: dark ? theme.darkBg : theme.lightBg
+    property real lightTone: 50
+    property real darkTone: 50
+    function shade(base, isDark) {
+        const v = isDark ? darkTone : lightTone
+        const alpha = Math.abs(v-50) / 50
+        return Qt.tint(base, v < 50 ? Qt.rgba(0,0,0,alpha*(isDark ? .52 : .13))
+                                    : Qt.rgba(1,1,1,alpha*(isDark ? .15 : .65)))
+    }
+    readonly property color bg: shade(dark ? theme.darkBg : theme.lightBg, dark)
     // 卡片 / 面板
-    readonly property color surface: dark ? "#1E1F22" : "#FFFFFF"
+    readonly property color surface: shade(dark ? "#1E1F22" : "#FFFFFF", dark)
     // 次级填充（列表分组、表头）
-    readonly property color surfaceAlt: dark ? "#26272B" : "#FAFAFC"
+    readonly property color surfaceAlt: shade(dark ? "#26272B" : "#FAFAFC", dark)
     // 下沉层（输入框底、轨道）
-    readonly property color surfaceSunken: dark ? "#141517" : "#EFEFF2"
+    readonly property color surfaceSunken: shade(dark ? "#141517" : "#EFEFF2", dark)
 
     readonly property color textPrimary: dark ? "#F2F2F5" : "#1C1C1E"
     readonly property color textSecondary: dark ? "#9A9AA0" : "#6B6B70"

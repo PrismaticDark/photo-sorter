@@ -231,6 +231,8 @@ def _defaults() -> dict[str, object]:
         "nav_side": "left",
         "nav_show_viewer": True,
         # 外观：system（跟随系统）/ light / dark
+        "light_tone": 50,
+        "dark_tone": 50,
         "appearance_mode": "system",
         # 侧边导航栏位置：left / right
         # 侧边栏是否显示「查看器」入口
@@ -260,6 +262,8 @@ class Config:
         self.last_root: str = ""
         self.nav_side: str = "left"
         self.nav_show_viewer: bool = True
+        self.light_tone = 50
+        self.dark_tone = 50
         self.appearance_mode: str = "system"
         self.recent_dirs: list[str] = []
         self.dock_buttons: list[str] = list(DEFAULT_DOCK_BUTTONS)
@@ -484,6 +488,8 @@ class Config:
         self.nav_side = nav_side if nav_side in ("left", "right") else "left"
         raw_show = data.get("nav_show_viewer", True)
         self.nav_show_viewer = raw_show if isinstance(raw_show, bool) else True
+        self.light_tone = self._clamp_int(data.get("light_tone"), 50, 0, 100)
+        self.dark_tone = self._clamp_int(data.get("dark_tone"), 50, 0, 100)
         mode = self._as_str(data.get("appearance_mode"), "system").strip().lower()
         self.appearance_mode = mode if mode in ("system", "light", "dark") else "system"
         self.recent_dirs = self._as_str_list(data.get("recent_dirs"))
@@ -521,6 +527,8 @@ class Config:
             "last_root": self.last_root,
             "nav_side": self.nav_side,
             "nav_show_viewer": self.nav_show_viewer,
+            "light_tone": self.light_tone,
+            "dark_tone": self.dark_tone,
             "appearance_mode": self.appearance_mode,
             "recent_dirs": list(self.recent_dirs),
             "dock_buttons": list(self.dock_buttons),
@@ -566,5 +574,7 @@ class Config:
         # 它们会在窗口关闭时自动保存，用户也可以在设置里单独清除收藏目录。
         self.nav_side = "left"
         self.nav_show_viewer = True
+        self.light_tone = 50
+        self.dark_tone = 50
         self.appearance_mode = "system"
         self.dock_buttons = list(DEFAULT_DOCK_BUTTONS)

@@ -12,12 +12,25 @@ Rectangle {
     property int px: 13
     property int glyph: 17
     property bool bold: solid
+    readonly property bool keyboardButton: true
+    activeFocusOnTab: enabled && visible
+    Keys.onPressed: e=>{
+        if([Qt.Key_Space,Qt.Key_Return,Qt.Key_Enter].includes(e.key)){
+            e.accepted=true
+            if(!e.isAutoRepeat)b.hit()
+        }
+    }
     signal hit()
-    width: label ? caption.implicitWidth+(icon?glyph+5:0)+22 : 32
+    readonly property real implicitLabelWidth: label ? caption.implicitWidth+(icon?glyph+5:0)+22 : 32
+    width: implicitLabelWidth
     height: 32
-    radius: chip ? height/2 : 9
+    radius: Math.min(height/2,chip ? 9 : 7)
     color: solid ? ui.solidBlue : active ? ui.tint : mouse.containsMouse ? ui.hover : "transparent"
     opacity: enabled ? 1 : 0.49
+    Rectangle {
+        anchors.fill:parent;radius:b.radius;color:"transparent";border.color:ui.blue;border.width:2
+        visible:b.activeFocus
+    }
     // 主题切换时文字颜色立即变化，背景若再做 115ms 颜色动画会出现「白字压浅底」的过渡帧，
     // 因此按钮底色改为即时切换；悬停/按下的反馈由下方高光层负责。
     Rectangle {
@@ -29,12 +42,11 @@ Rectangle {
     }
     Row {
         id: line
-        scale: mouse.pressed ? 0.86 : mouse.containsMouse ? 1.042 : 1
+        scale: mouse.pressed ? 0.96 : 1
         Behavior on scale {
             NumberAnimation {
-                duration: mouse.pressed ? 65 : 315
-                easing.type: mouse.pressed ? Easing.OutCubic : Easing.OutBack
-                easing.overshoot: 2.4
+                duration: mouse.pressed ? 65 : 125
+                easing.type: Easing.OutCubic
             }
         }
         spacing: 5
@@ -42,10 +54,12 @@ Rectangle {
         Ico { visible: !!b.icon; icon: b.icon; tint: b.tone; width: b.glyph; anchors.verticalCenter: parent.verticalCenter }
         Txt { id:caption; text: b.label; width: Math.min(implicitWidth, Math.max(0,b.width-8-(b.icon?b.glyph+5:0))); visible: !!text; font.pixelSize: b.px; font.bold: b.bold; color: b.tone; anchors.verticalCenter: parent.verticalCenter }
     }
-    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: b.hit() }
-    ToolTip.visible: tip && mouse.containsMouse && !mouse.pressed
+    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+        onClicked:{ if(!ui.modal)ui.focusStage(); b.hit() } }
+    ToolTip.visible: !!tip && mouse.containsMouse && !mouse.pressed
     ToolTip.text: tip
     ToolTip.delay: 450
     Accessible.name: label || tip
     Accessible.role: Accessible.Button
+    Accessible.onPressAction: if(enabled)hit()
 }

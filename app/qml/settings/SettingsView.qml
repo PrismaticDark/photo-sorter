@@ -19,6 +19,8 @@ Item {
     // 公开 API
     // ------------------------------------------------------------------
     property var bridge: null
+    property bool embedded: false
+    property var viewerKeys: ({})
     property int currentIndex: 0
     property string activeSection: "appearance"
     property string largeFileText: ""
@@ -56,7 +58,7 @@ Item {
     readonly property int navWidth: width < 980 ? 142 : 164
     readonly property int pageMargin: width < 980 ? 18 : 22
     readonly property int navHeight: 40
-    readonly property int headerHeight: 72
+    readonly property int headerHeight: embedded ? 0 : 72
     readonly property var hints: [
         "选择主题、明暗模式和右下角的快捷按钮",
         "点击「修改」后按下新按键，按 Esc 取消",
@@ -79,6 +81,7 @@ Item {
 
     function shortcutKey(id) {
         if (!bridge) return "";
+        if (embedded) return viewerKeys[id] || "未设置"
         var label = bridge.keyLabel(bridge.shortcuts[id]);
         return label !== "" ? label : "未设置";
     }
@@ -128,7 +131,8 @@ Item {
     // ------------------------------------------------------------------
     Rectangle {
         id: sidebar
-        width: root.navWidth + 2 * root.pageMargin
+        visible: !root.embedded
+        width: root.embedded ? 0 : root.navWidth + 2 * root.pageMargin
         height: parent.height
         radius: Tokens.radiusM
         color: Tokens.surface
@@ -144,6 +148,7 @@ Item {
         x: root.pageMargin + 10
         height: root.headerHeight
         verticalAlignment: Text.AlignVCenter
+        visible: !root.embedded
         text: "设置"
         font.family: Tokens.fontFamily
         font.pixelSize: Tokens.fontTitle2
@@ -152,6 +157,7 @@ Item {
     }
 
     Column {
+        visible: !root.embedded
         anchors.left: contentArea.left
         y: (root.headerHeight - height) / 2
         spacing: 4
@@ -172,6 +178,7 @@ Item {
 
     Column {
         id: nav
+        visible: !root.embedded
         anchors.left: parent.left
         anchors.leftMargin: root.pageMargin
         anchors.top: parent.top
@@ -236,7 +243,7 @@ Item {
         radius: 1.5
         color: Tokens.accent
         z: 2
-        visible: root.currentIndex >= 0 && root.currentIndex < root.sections.length
+        visible: !root.embedded && root.currentIndex >= 0 && root.currentIndex < root.sections.length
         // 当前分栏指示条带滑动过渡，不再硬跳
         Behavior on y {
             NumberAnimation {
@@ -253,7 +260,7 @@ Item {
     Flickable {
         id: contentArea
         anchors.top: parent.top
-        anchors.topMargin: root.headerHeight
+        anchors.topMargin: root.embedded ? 10 : root.headerHeight
         anchors.left: sidebar.right
         anchors.leftMargin: root.pageMargin
         anchors.right: parent.right
@@ -283,6 +290,7 @@ Item {
 
                     // 主题色板
                     Rectangle {
+                        visible: !root.embedded
                         width: parent.width
                         height: themeRow.implicitHeight + Tokens.spaceL * 2
                         radius: Tokens.radiusL
@@ -321,6 +329,7 @@ Item {
 
                     // 外观模式
                     Rectangle {
+                        visible: !root.embedded
                         width: parent.width
                         height: 64
                         radius: Tokens.radiusL
@@ -429,7 +438,7 @@ Item {
                                 color: Tokens.textPrimary
                             }
                             Text {
-                                text: "添加 / 删除 / 排序右下角的快捷按钮"
+                                text: root.embedded ? "添加、删除或调整图库顶部工具按钮的顺序" : "添加 / 删除 / 排序右下角的快捷按钮"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
                                 color: Tokens.textSecondary
@@ -543,6 +552,12 @@ Item {
                             anchors.margins: Tokens.spaceL
                             spacing: 0
 
+                            Text {
+                                visible:root.embedded
+                                width:parent.width;wrapMode:Text.Wrap
+                                color:Tokens.textSecondary;font.pixelSize:Tokens.fontFootnote
+                                text:"在圆环和详情中生效。与常用按键冲突时自动加修饰键，右侧显示实际按法。"
+                            }
                             Repeater {
                                 model: root.shortcutRows()
                                 delegate: ShortcutRow {
@@ -915,7 +930,7 @@ Item {
                             Text {
                                 width: parent.width
                                 wrapMode: Text.WordWrap
-                                text: "自定义分类名称、处理方式与快捷键。处理时按分类名在收藏根目录下建文件夹；快捷键与基础动作冲突时以基础动作优先。"
+                                text: root.embedded ? "图库右键选择分类，再从更多菜单打开「处理分类文件」。移动会在校验后删除原文件，普通入选不会归档。" : "自定义分类名称、处理方式与快捷键。处理时按分类名在收藏根目录下建文件夹；快捷键与基础动作冲突时以基础动作优先。"
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.fontFootnote
                                 color: Tokens.textSecondary
@@ -951,7 +966,7 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: root.isCapturing("favcat_" + modelData.id)
                                               ? "按下按键…"
-                                              : (modelData.shortcutLabel ? modelData.shortcutLabel : "未设键")
+                                              : root.embedded ? (root.viewerKeys["favcat_"+modelData.id] || "未设键") : (modelData.shortcutLabel ? modelData.shortcutLabel : "未设键")
                                         fontSize: Tokens.fontData
                                         onClicked: {
                                             if (root.bridge)
@@ -1011,12 +1026,12 @@ Item {
                 spacing: Tokens.spaceM
                 Repeater {
                     model: [
-                        ["storage", "分类方式", "虚拟分类只保存分组日志。实体分类会在确认后移动原文件。", ["虚拟日志", "实体文件夹"], ["virtual", "physical"]],
-                        ["opening", "单击照片组", "右键原地展开，按住 Ctrl 单击选择，按 Esc 返回。", ["查看器", "原地展开", "悬浮窗口", "二级工作区"], ["viewer", "inline", "floating", "workspace"]],
-                        ["scope", "折叠时标记", "适用于收藏、待删、待定和取消标记。整组仅包含符合当前筛选的照片。", ["当前照片", "整组", "每次询问", "进入组内"], ["current", "group", "ask", "inside"]],
-                        ["stack", "堆叠外观", "悬停时滚轮翻片，按住 Shift 滚动工作区。", ["自然错落", "整齐叠放"], ["natural", "aligned"]],
+                        ["storage", "分类方式", root.embedded?"右键合并所选时使用。实体文件夹需要确认移动，自动合并连拍只折叠显示。":"虚拟分类只保存分组日志。实体分类会在确认后移动原文件。", ["虚拟日志", "实体文件夹"], ["virtual", "physical"]],
+                        ["opening", root.embedded?"双击照片组":"单击照片组", root.embedded?"双击封面打开照片组，Esc 收起。":"右键原地展开，按住 Ctrl 单击选择，按 Esc 返回。", ["查看器", "原地展开", "悬浮窗口", "二级工作区"], ["viewer", "inline", "floating", "workspace"]],
+                        ["scope", "折叠时标记", root.embedded?"控制图库中的入选、排除和清除标记。整组只包含符合筛选的照片。":"适用于收藏、待删、待定和取消标记。整组仅包含符合当前筛选的照片。", ["当前照片", "整组", "每次询问", "进入组内"], ["current", "group", "ask", "inside"]],
+                        ["stack", "堆叠外观", root.embedded?"调整图库中分组封面后方的卡片排列。":"悬停时滚轮翻片，按住 Shift 滚动工作区。", ["自然错落", "整齐叠放"], ["natural", "aligned"]],
                         ["folder", "文件夹预览", "预览文件夹内的第一张照片或最多九张照片。", ["Windows", "苹果九宫格"], ["windows", "tiles"]],
-                        ["animation", "自动聚合动画", "分类先保存，再播放动画。随时可以跳过。", ["自适应", "快速", "关闭"], ["adaptive", "fast", "off"]]
+                        ["animation", "自动聚合动画", root.embedded?"控制图库分组封面的出现速度。":"分类先保存，再播放动画。随时可以跳过。", ["自适应", "快速", "关闭"], ["adaptive", "fast", "off"]]
                     ]
                     delegate: Rectangle {
                         id: setting
@@ -1142,7 +1157,7 @@ Item {
                             }
 
                             GlassButton {
-                                text: "恢复全部默认设置"
+                                text: root.embedded ? "重置共享配置" : "恢复全部默认设置"
                                 danger: true
                                 onClicked: resetDialog.visible = true
                             }
@@ -1273,6 +1288,7 @@ Item {
         anchors.rightMargin: root.pageMargin
         width: 76
         height: 32
+        visible: !root.embedded
         text: "完成"
         primary: true
         onClicked: {
@@ -1289,8 +1305,8 @@ Item {
     // ------------------------------------------------------------------
     GlassDialog {
         id: resetDialog
-        title: "恢复全部默认设置？"
-        message: "主题、快捷键、画质模式、收藏目录与各项阈值都会回到初始值，此操作不可撤销。"
+        title: root.embedded ? "重置共享配置？" : "恢复全部默认设置？"
+        message: root.embedded ? "将重置主题、亮度、工具坞、分组、看图备用键、文件分类、画质和缓存。图库记录和常用按键保留。" : "主题、快捷键、画质模式、收藏目录与各项阈值都会回到初始值，此操作不可撤销。"
         confirmText: "恢复默认"
         cancelText: "取消"
         danger: true
@@ -1319,7 +1335,7 @@ Item {
     Connections {
         target: root.bridge
         function onThemeChanged(name) {
-            Tokens.themeName = name;
+            if (!root.embedded) Tokens.themeName = name;
         }
         function onLargeFileMbChanged() {
             root.largeFileText = String(root.bridge.largeFileMb)
@@ -1328,7 +1344,7 @@ Item {
 
     Component.onCompleted: {
         if (root.bridge) {
-            Tokens.themeName = root.bridge.theme
+            if (!root.embedded) Tokens.themeName = root.bridge.theme
             root.largeFileText = String(root.bridge.largeFileMb)
         }
     }

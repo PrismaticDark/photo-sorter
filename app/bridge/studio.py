@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QFileDialog
 from app.core.library import (LibraryStore, MODULES, KEYS, SCHEMES, PALETTE,
                               pairs, status, project, stacks)
 from app.core.session import _key
+from app.core.media import is_media
 from app.core.marks import encode_fav
 from app.core import capture, develop
 from app.core.engine import get_engine, Priority
@@ -49,8 +50,27 @@ class Studio(QObject):
         self.process = runtime.process_bridge
         self.db = LibraryStore(self.media.session.path.with_name("library.json"), self)
         self.db.failed.connect(self.notice)
-        self.process.archive_subfolder=self._archive_tag
+        # Older sessions can contain several spellings of one Windows path.
+        unique_tabs = {}
+        for root, tab in self.db.tabs.items():
+            key = _key(root)
+            if key not in unique_tabs or self.db.active == root:
+                unique_tabs[key] = (root, tab)
+        self.db.tabs = dict(unique_tabs.values())
+        self.process.deletion_only = True
+        self.archive = runtime.ai_bridge
+        self._expanded_stack = 0
+        self._stack_page = False
+        self._scope_request = None
+        self.settings = runtime.settings_bridge
+        self.settings.classificationChanged.connect(self._classification_options)
+        self.settings.shortcutsChanged.connect(self.optionsChanged.emit)
+        self.settings.appearanceModeChanged.connect(self._appearance_changed)
         self.opt = self.db.options
+        if not self.opt.get("appearanceSynced") and self.opt["theme"] and self.settings.appearanceMode == "system":
+            self.settings.setAppearanceMode(["system", "light", "dark"][self.opt["theme"]])
+        self.opt["appearanceSynced"] = True
+        self.opt["theme"] = ["system","light","dark"].index(self.settings.appearanceMode)
         if not self.opt["hdrConfigured"]:
             self.opt.update(hdr=False,hdrConfigured=True)
             self.db.dirty()
@@ -58,11 +78,13 @@ class Studio(QObject):
         self.media.flat = self.opt["flat"]
         self.window = None
         self.capture = self.modal = self.pending = ""
+        self._dropped = set()
         self.root = self.folder = ""
         self._folders = []
         self._tree = []
         self._breakdown = dict(stats={},counts={},facets={})
         self._positions = {}
+        self._grid_positions = {}
         self._selection = set()
         self._remember = set()
         self._focus = self.anchor = 0
@@ -96,11 +118,10 @@ class Studio(QObject):
         self.result.connect(self._receive,Qt.QueuedConnection)
         self.viewChanged.connect(self._view_change)
         self._previous = 0
-        self._ai_groups = False
-        self._partial = []
+        self._manual_groups = False
+        self._manual_members = set()
         self.classifier = self.viewer.classification
         self.classifier.changed.connect(self._classification_changed)
-        self.classifier.partialGroups.connect(self._stream_groups)
         self.classifier.message.connect(self.notice)
         self.scoring = {}
         self._defer = QTimer(self, singleShot=True, interval=140)
@@ -151,8 +172,23 @@ class Studio(QObject):
     def tab(self):
         return self.db.tabs.get(self.root, {})
 
+    def _viewer_keys(self):
+        used = set(self.keys.values()) | {"Space","Return","Enter"}
+        result = {}
+        for name, binding in self.settings.shortcuts.items():
+            if not binding:
+                continue
+            key = {"Escape":"Esc","Delete":"Del"}.get(binding,binding)
+            if key in used:
+                key = next((prefix+key for prefix in ("Ctrl+Alt+","Ctrl+Shift+","Alt+Shift+")
+                            if prefix+key not in used), "")
+            if key:
+                result[name] = key
+                used.add(key)
+        return result
+
     def _settings(self):
-        return dict(self.opt, keys=self.keys, tags=self.db.tags, presets=self.db.presets,
+        return dict(self.opt, keys=self.keys, viewerKeys=self._viewer_keys(), keyOrder=list(self.keys), tags=self.db.tags, presets=self.db.presets,
                     looks=develop.LOOKS+[Path(p).stem for p in self.opt["profiles"]],
                     colors=PALETTE, fields=MODULES, systemDark=self.app.systemDark,
                     english=self.opt["language"] == 2 or (not self.opt["language"] and
@@ -176,12 +212,15 @@ class Studio(QObject):
             self.opt[key]=value
             self.db.dirty()
 
-    def _archive_tag(self,mid):
-        if not self.opt["tagDirs"]:
-            return ""
-        names=sorted(self.db.tags[t]["name"] for t in self.records.get(mid,{}).get("tags",[])
-                     if t in self.db.tags)
-        return develop.folder_name(" + ".join(names)) if names else ""
+    def _classification_options(self):
+        if self.root:
+            self._expanded_stack = 0
+            self.rebuild()
+
+    def _appearance_changed(self, mode):
+        self.opt["theme"] = ["system", "light", "dark"].index(mode)
+        self.db.dirty()
+        self.optionsChanged.emit()
 
     def _nav(self):
         node = self.app.canvas_model._node_for_path(self.root) if self.root else None
@@ -192,10 +231,13 @@ class Studio(QObject):
 
     def _state(self):
         groups = {tuple(g) for g in self.groups.values() if len(g) > 1}
-        return dict(self._breakdown, aiGroups=self._ai_groups, revision=self._revision, focus=self._focus,
-                    selected=len(self._selection.intersection(self._ids)), visible=len(self._ids),
+        selected = self._selection.intersection(self._positions)
+        ratings = {self.records[i].get("stars", 0) for i in selected}
+        return dict(self._breakdown, expandedStack=self._expanded_stack, revision=self._revision, focus=self._focus,
+                    selected=len(selected), visible=len(self._ids), hiddenSelected=len(self._selection)-len(selected),
+                    rating=next(iter(ratings)) if len(ratings)==1 else 0, mixedRating=len(ratings)>1,
                     filters=self.tab.get("filters", {}), sort=self.tab.get("sort", 0),
-                    stacks=len(groups), analyzable=sum(1 for it in self._items.values() if it["kind"] != "video"),
+                    stacks=len(groups),
                     undo=bool(self._history), redo=bool(self._redo), paused=bool(self._paused))
 
     def _view(self):
@@ -220,6 +262,8 @@ class Studio(QObject):
         if self.modal=="edit" and name!="edit":
             self._draft=None
             self._preview.start()
+        if self.modal == "stackScope" and name != self.modal:
+            self._scope_request = None
         self.modal = name
         if name=="filters":
             self._render_wall()
@@ -241,7 +285,8 @@ class Studio(QObject):
             owner = next(k for k, v in self.keys.items() if v == key)
             self.notice.emit(f"{key} · " + owner + " 已占用 / Already assigned")
             return
-        if key in ("Esc", "Return", "Enter", "Left", "Right") and self.capture not in ("prev","next"):
+        if (key in ("Esc", "Return", "Enter", "Up", "Down", "Home", "End", "PgUp", "PgDown")
+                or key in ("Left","Right") and self.capture not in ("prev","next")):
             self.notice.emit("保留按键 / Reserved")
             return
         self.opt["bindings"].setdefault(str(self.opt["scheme"]), {})[self.capture] = key
@@ -255,10 +300,10 @@ class Studio(QObject):
             return False
         # Treat the numeric keypad and the number row identically.
         key = QKeySequence(e.keyCombination()).toString(QKeySequence.PortableText)
-        if Qt.Key_0 <= e.key() <= Qt.Key_5 and e.modifiers() == Qt.KeypadModifier:
-            key = str(e.key() - Qt.Key_0)
-        if key=="Ctrl+Return":
-            key="Ctrl+Enter"
+        if Qt.Key_0 <= e.key() <= Qt.Key_9 or e.key() == Qt.Key_Enter:
+            key = key.replace("Num+", "")
+        if key.endswith("+Return"):
+            key = key[:-6]+"Enter"
         if self.capture:
             if key == "Esc":
                 self.bind("")
@@ -268,10 +313,10 @@ class Studio(QObject):
         focus = obj.activeFocusItem()
         writing = focus and (focus.inherits("QQuickTextInput") or focus.inherits("QQuickTextEdit"))
         if self.modal:
-            if key == self.keys["palette"] and self.modal not in ("review", "advanced"):
+            if key == self.keys["palette"] and self.modal != "review":
                 self.command.emit("back" if self.modal == "palette" else "palette")
                 return True
-            if key == "Esc" or (self.modal == "review" and key in ("Left", "Right")):
+            if key == "Esc" or (self.modal == "review" and not writing and key in ("Left", "Right")):
                 self.command.emit({"Esc":"back","Left":"prev","Right":"next"}[key])
                 return True
             return False
@@ -279,15 +324,33 @@ class Studio(QObject):
             return False
         if writing and key not in ("Esc", self.keys["palette"]):
             return False
+        if focus and focus.property("keyboardButton") and key in ("Space", "Return", "Enter"):
+            return False
         action = next((name for name, value in self.keys.items() if key == value), "")
+        if self._mode == "single" and not action and key not in ("Space","Return","Enter"):
+            aliases = {"prev":"prev","next":"next","mark_delete":"reject","mark_pending":"pending","undo":"undo","back":"back"}
+            for name, binding in self._viewer_keys().items():
+                if binding == key:
+                    if name.startswith("favcat_"):
+                        if not e.isAutoRepeat():
+                            self.category(name[7:])
+                        return True
+                    action = aliases.get(name, "")
+                    break
+        if self._mode == "grid" and not action:
+            plain = key.removeprefix("Shift+")
+            if plain in ("Left", "Right", "Up", "Down", "Home", "End", "PgUp", "PgDown"):
+                self.command.emit("grid:" + key)
+                return True
         action = action or {"Esc":"back", "Return":"enter", "Enter":"enter",
-                            "Left":"prev", "Right":"next", "Space":"space", "Delete":"reject"}.get(key)
+                            "Left":"prev", "Right":"next", "Space":"space", "Del":"reject", "Delete":"reject"}.get(key)
         if self._mode == "pk" and key in ("Left", "Right"):
             action = "prev" if key == "Left" else "next"
-        if not action and key.startswith("Shift+") and key[-1:] in "123456789":
+        if not action and key.startswith("Shift+") and len(key)==7 and key[-1] in "123456789":
             tags = list(self.db.tags)
             if int(key[-1]) <= len(tags):
-                self.tag(tags[int(key[-1])-1])
+                if not e.isAutoRepeat():
+                    self.tag(tags[int(key[-1])-1])
                 return True
         if action:
             if not e.isAutoRepeat() or (action in ("next", "prev") and self._mode != "pk"):
@@ -301,6 +364,9 @@ class Studio(QObject):
             return
         if hasattr(value, "toVariant"):
             value = value.toVariant()
+        if key == "theme":
+            self.settings.setAppearanceMode(["system","light","dark"][int(value)])
+            return
         self.opt[key] = value
         if key in ("bindings", "scheme"):
             self._bindings()
@@ -319,11 +385,14 @@ class Studio(QObject):
         if key in ("merge","raw","rounds","fold","offsets"):
             self.leave()
             self.twins, self.hidden = pairs(self._items, self.opt)
+            if self._focus in self.hidden:
+                self._focus = self.twins[self._focus]
+            self._selection = {self.twins[i] if i in self.hidden else i for i in self._selection}
             self.rebuild()
 
     @Slot()
     def restore(self):
-        target = self.db.active or self.app.config.last_root
+        target = self.db.active or ("" if self.opt.get("closedAllTabs") else self.app.config.last_root)
         if target and os.path.isdir(target):
             self.open(target)
 
@@ -336,12 +405,44 @@ class Studio(QObject):
         if path:
             self.open(path)
 
+    @Slot("QVariantList")
+    def openDropped(self, urls):
+        # A folder only needs one scan even if hundreds of files are dropped.
+        paths = [QUrl(url).toLocalFile() for url in urls]
+        paths = [os.path.normpath(p) for p in paths if p and (os.path.isdir(p) or (os.path.isfile(p) and is_media(p)))]
+        if not paths:
+            self.notice.emit("请拖入本地照片、视频或文件夹 / Drop local media or folders")
+            return
+        if self.process.processing:
+            return
+        roots = {}
+        known = {_key(r): r for r in self.db.tabs}
+        for p in paths:
+            root = p if os.path.isdir(p) else os.path.dirname(p)
+            root = known.setdefault(_key(root), root)
+            roots.setdefault(root, set())
+            if os.path.isfile(p):
+                roots[root].add(p)
+        for root, photos in roots.items():
+            tab = self.db.tabs.setdefault(root, dict(folder=root, filters={}, sort=0))
+            if photos:
+                tab["folder"] = root
+                tab["filters"] = {}
+                self._saved[root] = (list(photos), next(iter(photos)))
+        first = next(iter(roots))
+        self.open(paths[0] if len(paths)==1 else first)
+        if len(paths)>1:
+            self._dropped = roots[first]
+
     @Slot(str)
     def open(self, path):
         if self.process.processing:
             return
         if path.startswith("file:"):
             path = QUrl(path).toLocalFile()
+        if not path or (os.path.isfile(path) and not is_media(path)):
+            self.notice.emit("不支持此文件类型 / Unsupported file")
+            return
         path = os.path.abspath(path)
         self.pending = ""
         if os.path.isfile(path):
@@ -349,6 +450,8 @@ class Studio(QObject):
         if not os.path.isdir(path):
             self.notice.emit("无法打开 / Cannot open " + path)
             return
+        path = next((r for r in self.db.tabs if _key(r) == _key(path)), path)
+        self.opt["closedAllTabs"] = False
         self.root = self.db.active = path
         self.db.tabs.setdefault(path, dict(folder=path, filters={}, sort=0))
         folder = path if self.pending or self.opt["flat"] else self.tab["folder"]
@@ -357,15 +460,22 @@ class Studio(QObject):
 
     @Slot(str)
     def closeTab(self, root):
-        self.db.tabs.pop(root, None)
-        self.db.dirty()
+        if self.process.processing or root not in self.db.tabs:
+            return
+        roots = list(self.db.tabs)
+        index = roots.index(root)
+        del self.db.tabs[root]
         if root == self.root:
-            if self.db.tabs:
-                self.open(next(iter(self.db.tabs)))
+            candidates = roots[index+1:] + roots[:index][::-1]
+            target = next((r for r in candidates if os.path.isdir(r)), None)
+            if target:
+                self.open(target)
             else:
-                self.root = self.folder = self.db.active = ""
+                self.root = self.folder = self.db.active = self.pending = ""
+                self.opt["closedAllTabs"] = True
                 self.media.setFolder("")
                 self._tree_changed()
+        self.db.dirty()
         self.foldersChanged.emit()
 
     @Slot()
@@ -378,6 +488,7 @@ class Studio(QObject):
     def navigate(self, folder):
         if self.process.processing or not self.root or not folder:
             return
+        self._dropped.clear()
         if self.opt["flat"] and folder != self.root:
             self.opt["flat"] = self.media.flat = False
             self.optionsChanged.emit()
@@ -448,39 +559,76 @@ class Studio(QObject):
             self.app.openFolder(self.folder, True)
 
     def _classification_changed(self, action):
-        self._partial = []
-        self._ai_groups = action not in ("reset", "restore") and bool(self.classifier.book.groups)
+        self._manual_groups = action != "reset" and bool(self.classifier.book.groups)
         self._metadata()
 
-    def _stream_groups(self, groups):
-        self._partial = groups
-        self._ai_groups = True
-        self._metadata()
+    @Slot(int, result="QVariantList")
+    def stackMembers(self, mid):
+        return self.groups.get(mid, [])
 
-    @Slot()
-    def analyze(self):
-        if self.classifier.progress >= 0:
-            self.classifier.cancel()
-            self._classification_changed("reset")
-        elif not self.opt["flat"]:
-            self._partial = []
-            self.classifier.recognizeStreaming(list(self._items), False, True)
-
-    @Slot()
-    def toggleGroups(self):
-        self._ai_groups = not self._ai_groups
+    @Slot(int, bool)
+    def expandStack(self, mid, page):
+        self._expanded_stack = mid if mid in self.groups else 0
+        self._stack_page = page
+        self._selection.clear()
+        if mid:
+            self._focus = mid
         self.rebuild()
+        self.focusGrid.emit(self._focus)
 
     @Slot()
     def groupSelection(self):
-        self.classifier.edit("merge", self.selection())
+        ids = self.selection()
+        if self.settings.classification["storage"] == "physical":
+            if self.opt["flat"] or len(ids)<2 or any(self._items[i]["kind"]=="video" for i in ids):
+                self.notice.emit("请在同一目录中选择至少两张照片")
+                return
+            plan = self.archive.prepareLocalArchive([dict(ids=ids)])
+            if not plan.get("count"):
+                self.notice.emit("文件已变化，请刷新后重试")
+                return
+            self._large_group = plan["large"]
+            self.dialog.emit("moveGroup", "移动到实体文件夹？",
+                f'将移动 {plan["count"]} 个文件（含配对 RAW）到当前目录的「相似照片」子文件夹。原路径的标记将不再显示。',
+                "下一步" if self._large_group else "移动文件", "取消", True)
+            return
+        self.classifier.edit("merge", ids)
+
+    @Slot()
+    def undoGroup(self):
+        if self.settings.classification["storage"] == "physical":
+            if self.archive.canUndoArchive():
+                self.dialog.emit("restoreGroup","撤回实体分组？","将最近一组文件移回原目录，重名文件会自动编号。","移回","取消",True)
+            else:
+                self.notice.emit("没有可撤回的实体分组")
+        else:
+            self.classifier.edit("undo", [])
+
+    @Slot(bool)
+    def reviewScope(self, categories):
+        if self.process.processing:
+            return
+        self.process.categories_only = categories
+        self.process.deletion_only = not categories
+        self.process.refresh()
+
+    @Slot(str)
+    def category(self, cid):
+        if any(c["id"] == cid for c in self.settings.categoryList):
+            self.rate("category:"+cid, 0)
+
+
+    @Slot(int, result=int)
+    def atIndex(self, index):
+        return self._ids[index] if 0 <= index < len(self._ids) else 0
 
     def _groups_for(self, ids):
-        if not self._ai_groups or self.opt["flat"]:
+        self._manual_members.clear()
+        if not self._manual_groups or self.opt["flat"]:
             return stacks(ids, self._items) if self.opt["fold"] else {}
         visible = set(ids)
         groups = {}
-        for group in self.classifier.book.groups + [{"ids": g} for g in self._partial]:
+        for group in self.classifier.book.groups:
             members = list(dict.fromkeys(self.twins[i] if i in self.hidden else i
                                          for i in group["ids"] if i in self._items))
             members = [i for i in members if i in visible]
@@ -489,6 +637,9 @@ class Studio(QObject):
                     members.remove(group["cover"])
                     members.insert(0, group["cover"])
                 groups.update(dict.fromkeys(members, members))
+        self._manual_members.update(groups)
+        if self.opt["fold"]:
+            groups.update(stacks((i for i in ids if i not in groups), self._items))
         return groups
 
     def _reset(self):
@@ -500,6 +651,7 @@ class Studio(QObject):
             self._active = 0
             self.viewChanged.emit()
         self._defer.stop()
+        self._expanded_stack = 0
         self._loadedFolder=self.folder
         self._loadedRoot=self.root
         self._history[:]=[entry for entry in self._history if entry[0]=="edit"]
@@ -519,6 +671,12 @@ class Studio(QObject):
             it["folder"] = os.path.dirname(it["path"])
             it["type"] = Path(it["name"]).suffix[1:].upper()
         self.twins, self.hidden = pairs(self._items, self.opt)
+        if self._dropped:
+            self._selection = {i for i,it in self._items.items() if it["path"] in self._dropped}
+            self._dropped.clear()
+        self._selection = {self.twins[i] if i in self.hidden else i for i in self._selection}
+        if self._focus in self.hidden:
+            self._focus = self.twins[self._focus]
         movies={os.path.normcase(os.path.splitext(i["path"])[0]):i["path"] for i in self._items.values()
                 if i["path"].lower().endswith(".mov")}
         for item in self._items.values():
@@ -645,14 +803,29 @@ class Studio(QObject):
                 grid.append(g[0] if g else mid)
                 if g:
                     seen.add(g[0])
+        if self._expanded_stack:
+            members = self.groups.get(self._expanded_stack, [])
+            if not members:
+                self._expanded_stack = 0
+            elif self._stack_page:
+                grid = members[:]
+            elif members[0] in grid:
+                start = grid.index(members[0])
+                grid[start:start+1] = members
         if self._mode == "grid":
             old_focus = self._focus
             self._ids = ids
             self._positions = {mid:n for n, mid in enumerate(ids)}
+            self._grid_positions = {mid:n for n, mid in enumerate(grid)}
+            if self._stack_page and self._expanded_stack and self._focus not in self._grid_positions:
+                self._focus = grid[0]
+            if self.anchor not in self._grid_positions:
+                self.anchor = 0
             if self._focus not in self._positions:
                 self._focus = grid[0] if grid else 0
-            elif self._focus in self.groups:
+            elif self._focus in self.groups and self._focus not in self._grid_positions:
                 self._focus = self.groups[self._focus][0]
+            self._sync_focus()
             if grid != self._grid:
                 self._grid = grid
                 self.layoutChanged.emit()
@@ -667,9 +840,20 @@ class Studio(QObject):
         self._touch()
 
     @Slot(str, "QVariant")
+    def removeFilter(self, field, value):
+        current = self.tab.get("filters", {}).get(field)
+        if isinstance(current, list):
+            if value in current:
+                self.filter(field, value)
+        elif current is not None and field in ("search", "status"):
+            self.filter(field, "")
+
+    @Slot(str, "QVariant")
     def filter(self, field, value):
         if not self.root:
             return
+        if self._mode != "grid":
+            self.leave()
         filters = self.tab["filters"]
         if field == "reset":
             filters.clear()
@@ -719,11 +903,13 @@ class Studio(QObject):
         twin = self._items.get(self.twins.get(mid), {})
         data = {k:v for k,v in it.items() if not k.startswith("_")}
         data.update(selected=mid in self._selection, stars=rec.get("stars",0),
+                    selectedInStack=sum(i in self._selection for i in self.groups.get(mid, [])),
+                    pairConflict=bool(twin and self.opt["merge"] and twin.get("_state","")!=it.get("_state","")),
                     rendered=self._rendered.get(mid,""),
                     tags=[t for t in rec.get("tags",[]) if t in self.db.tags],
                     edits=rec.get("edits", {}), status=status(it,rec),
                     stack=len(self.groups.get(mid, [])), pair=twin.get("name", ""),
-                    series="AI" if self._ai_groups else it.get("series", ""),
+                    series="Manual" if mid in self._manual_members else it.get("series", ""),
                     url=QUrl.fromLocalFile(it["path"]).toString())
         return data
 
@@ -734,6 +920,8 @@ class Studio(QObject):
         return [i for i in self._ids if i in self._selection]
 
     def targets(self):
+        if self.media.loading:
+            return []
         if self._mode == "grid":
             return self.selection() or ([self._focus] if self._focus else [])
         return self._slots[self._active:self._active+1]
@@ -742,23 +930,54 @@ class Studio(QObject):
         return list(dict.fromkeys(j for i in ids for j in
                     ([i,self.twins[i]] if i in self.twins and self.opt["merge"] else [i])))
 
+    def _sync_focus(self):
+        """A visible selection owns keyboard actions, including after filtering."""
+        if not self._selection or self._focus in self._selection:
+            return
+        if any(i in self._selection for i in self.groups.get(self._focus, ())):
+            return
+        selected = next((i for i in self._ids if i in self._selection), None)
+        if selected is not None:
+            self._focus = self.groups.get(selected, [selected])[0]
+
     @Slot(int, int)
     def select(self, mid, mode):
+        """0 clear, 1 toggle, 2 range, 3 grid, 4 strip, 5 single, 6 add range."""
+        if self.media.loading:
+            return
         if mode == 0:
             self._selection.clear()
+            self.anchor = 0
         elif mode == 3:
-            self._selection.update(self._ids)
+            self._selection = set(self._grid)
+            self.anchor = self._focus
         elif mode == 4:
-            self._selection.update(self._strip)
-        elif mid in self._positions:
-            self._focus = mid
-            if mode == 2 and self.anchor in self._positions:
-                a,b = sorted([self._positions[mid], self._positions[self.anchor]])
-                self._selection.update(self._ids[a:b+1])
+            self._selection = set(self._strip)
+            self.anchor = self._focus
+        elif mid in self._grid_positions:
+            if mode in (2,6):
+                if not self.anchor:
+                    self.anchor = self._focus if self._focus in self._grid_positions else mid
+                a,b = sorted([self._grid_positions[mid], self._grid_positions[self.anchor]])
+                if mode == 2:
+                    self._selection.clear()
+                self._selection.update(self._grid[a:b+1])
+            elif mode == 5:
+                self.anchor = mid
+                self._selection = {mid}
             else:
                 self.anchor = mid
                 self._selection.symmetric_difference_update([mid])
+            self._focus = mid
+            self._sync_focus()
         self._touch()
+
+    @Slot(int, bool)
+    def moveGrid(self, index, extend):
+        if self._mode == "grid" and self._grid and not self.media.loading:
+            mid = self._grid[max(0, min(len(self._grid)-1, index))]
+            self.select(mid, 2 if extend else 5)
+            self.focusGrid.emit(mid)
 
     def _apply(self, changes, forward=True):
         if self.media.loading or self.process.processing:
@@ -855,15 +1074,45 @@ class Studio(QObject):
         dst.append(src.pop())
         self._touch()
 
+    @Slot(bool)
+    def finishScope(self, group):
+        request, self._scope_request = self._scope_request, None
+        if request:
+            items, kind, value, ids, expanded = request
+            if items is self._items and not self.media.loading:
+                self._rate_ids(kind, value, expanded if group else ids)
+
     @Slot(str, int)
     def rate(self, kind, value):
         ids = self.targets()
+        if self._mode == "grid" and kind != "stars":
+            grouped = [i for i in ids if i in self.groups and i != self._expanded_stack
+                       and self.groups[i][0] not in self.groups.get(self._expanded_stack, [])]
+            if grouped:
+                scope = self.settings.classification["scope"]
+                expanded = list(dict.fromkeys(m for i in ids for m in self.groups.get(i,[i])))
+                if scope == "inside":
+                    self.expandStack(grouped[0], True)
+                    return
+                if scope == "ask":
+                    self._scope_request = (self._items,kind,value,ids,expanded)
+                    self.command.emit("stackScope")
+                    return
+                if scope == "group":
+                    ids = expanded
+        self._rate_ids(kind,value,ids)
+
+    def _rate_ids(self, kind, value, ids):
         if not ids:
             return
         def change(mark, rec):
+            if kind.startswith("category:"):
+                return encode_fav(kind[9:]), rec
+            if kind == "pending":
+                return "pending", rec
             if kind == "stars":
                 return mark, dict(rec, stars=max(0,min(5,value)))
-            # A dedicated copy-only category. User-defined 'move' categories never become defaults.
+            # Preserve stored pick flags while keeping them out of file processing.
             return {"pick": encode_fav("studio"), "reject":"delete", "clear":""}[kind], rec
         nxt = 0
         if self.opt["advance"] and len(ids)==1 and kind!="clear" and (kind!="stars" or value):
@@ -876,7 +1125,7 @@ class Studio(QObject):
         if nxt and self._mode=="single":
             self.show(nxt)
         elif nxt in self._positions and self._mode=="grid":
-            self._focus = nxt
+            self._focus = self.anchor = nxt
             if self._selection:
                 self._selection.difference_update(ids)
                 self._selection.add(nxt)
@@ -955,16 +1204,11 @@ class Studio(QObject):
             if tid in tags:
                 self.db.records[key] = [entry[0], dict(rec, tags=[t for t in tags if t != tid])]
                 keys.append(key)
-        for tab in self.db.tabs.values():
-            filters = tab.get("filters") or {}
+        removed_filters = []
+        for filters in [tab.get("filters", {}) for tab in self.db.tabs.values()] + list(self.db.presets.values()):
             tags = filters.get("tags") or []
             if tid in tags:
-                tags.remove(tid)
-                if not tags:
-                    filters.pop("tags", None)
-        for filters in self.db.presets.values():
-            tags = filters.get("tags") or []
-            if tid in tags:
+                removed_filters.append((filters, list(tags)))
                 tags.remove(tid)
                 if not tags:
                     filters.pop("tags", None)
@@ -972,7 +1216,7 @@ class Studio(QObject):
             key = it.get("_libraryKey")
             if key in keys and key in self.db.records:
                 self.records[mid] = self.db.records[key][1]
-        self._deleted_tag = dict(tid=tid, tag=dict(tag), keys=keys)
+        self._deleted_tag = dict(tid=tid, tag=dict(tag), keys=keys, filters=removed_filters)
         self.db.dirty()
         self.optionsChanged.emit()
         self.rebuild()
@@ -992,6 +1236,8 @@ class Studio(QObject):
             return
         tid = saved["tid"]
         self.db.tags[tid] = dict(saved["tag"])
+        for filters, tags in saved["filters"]:
+            filters["tags"] = tags
         for key in saved["keys"]:
             entry = self.db.records.get(key)
             if not (isinstance(entry, (list, tuple)) and len(entry) == 2):
@@ -1012,7 +1258,15 @@ class Studio(QObject):
 
     @Slot(str)
     def dialogConfirm(self, kind):
-        if kind == "tagDelete":
+        if kind == "moveGroup" and self._large_group:
+            self.dialog.emit("moveLargeGroup","允许移动大文件？",f"包含 {self._large_group} 个超过阈值的文件。","授权并移动","取消",True)
+        elif kind in ("moveGroup","moveLargeGroup"):
+            self.notice.emit(self.archive.confirmLocalArchive(kind=="moveLargeGroup"))
+        elif kind=="restoreGroup":
+            self.notice.emit(self.archive.undoArchive())
+        elif kind=="stackScope":
+            self.finishScope(True)
+        elif kind == "tagDelete":
             self._delete_pending_tag()
         elif kind == "tagUndo":
             self._undo_tag_delete()
@@ -1023,7 +1277,9 @@ class Studio(QObject):
 
     @Slot(str)
     def dialogCancel(self, kind):
-        if kind == "tagDelete":
+        if kind == "stackScope":
+            self._scope_request = None
+        elif kind == "tagDelete":
             self._pending_tag = ""
         elif kind == "tagUndo":
             self._deleted_tag = None
@@ -1042,6 +1298,12 @@ class Studio(QObject):
         ids = self.targets()
         count = sum(tid in self.records[i].get("tags", []) for i in ids)
         return 0 if not count else 2 if count == len(ids) else 1
+
+    @Slot(int, str)
+    def removePhotoTag(self, mid, tid):
+        if mid == self.current() and tid in self.records.get(mid, {}).get("tags", []):
+            self.update([mid], lambda mark, rec: (mark, dict(rec, tags=[
+                t for t in rec.get("tags", []) if t != tid])))
 
     @Slot(str)
     def tag(self, tid):
@@ -1114,6 +1376,12 @@ class Studio(QObject):
             return
         if self._mode == "pk":
             self._paused = self._match()
+        elif self._mode == "single" and len(self._selection.intersection(self._positions)) == 1:
+            # Only the current photo is targeted in the viewer. Move a single
+            # selection with it, without discarding a deliberate multi-selection.
+            self._selection.difference_update(self._positions)
+            self._selection.add(self.groups.get(self._focus, [self._focus])[0])
+            self.anchor = self._focus
         self._mode = "grid"
         self._slots, self._strip = [], []
         self._active = 0
@@ -1133,9 +1401,7 @@ class Studio(QObject):
             i = pos + delta
             if 0 <= i < len(ids):
                 if self._mode == "grid":
-                    self._focus = ids[i]
-                    self._touch()
-                    self.focusGrid.emit(self._focus)
+                    self.moveGrid(i, False)
                 else:
                     self.show(ids[i])
 
@@ -1149,13 +1415,15 @@ class Studio(QObject):
 
     @Slot()
     def compare(self):
+        if self._mode=="pk" or self.media.loading:
+            return
         ids = self.selection()
         if self._paused and (len(ids) < 2 or ids == self._paused[2]):
             self._restore_match(self._paused)
             return
-        if len(ids)<2 and self.current() in self._positions:
-            ids = [self.current()] + [i for i in self._ids[self._positions[self.current()]+1:]
-                                      if i != self.current()][:1]
+        if len(ids)<2 and self.current() in self._positions and len(self._ids)>1:
+            pos = self._positions[self.current()]
+            ids = [self.current(),self._ids[pos+1 if pos+1<len(self._ids) else pos-1]]
         if len(ids)<2 or self.media.loading:
             self.notice.emit("请勾选至少两张 / Select at least two")
             return
@@ -1281,6 +1549,9 @@ class Studio(QObject):
         if self._tickets.get(channel)!=token:
             return
         self._tickets.pop(channel,None)
+        if channel == "studio-wall" and (error or value is None):
+            self._wall = {"_failed": True}
+            self.previewChanged.emit()
         if error:
             self.notice.emit(error)
         elif value is not None:
@@ -1360,10 +1631,8 @@ class Studio(QObject):
             return
         self._wall={}
         self.previewChanged.emit()
-        if self._gpu:
-            return
         def accept(payload):
-            if mid==self.current():
+            if self.modal=="filters" and mid==self.current():
                 self._wall={k:self._register(v) for k,v in payload.items()}
                 self.previewChanged.emit()
         self._submit("wall",develop.preview,(self._items[mid]["path"],self.viewer.cachedImage(mid),
@@ -1418,7 +1687,7 @@ class Studio(QObject):
             self.notice.emit("请先复制调整 / Copy edits first")
             return
         patch={k:self._clipboard[k] for k in params if k in self._clipboard}
-        self.update(self.selection() or self.targets(),lambda m,r:(m,dict(r,edits={**r.get("edits",{}),**patch})))
+        self.update(self.targets(),lambda m,r:(m,dict(r,edits={**r.get("edits",{}),**patch})))
 
     @Slot()
     def importLook(self):
@@ -1432,14 +1701,21 @@ class Studio(QObject):
             self.option("profiles",[p for p in self.opt["profiles"] if Path(p).stem!=Path(path).stem]+[path])
             if self._gpu:
                 self._load_tables()
+            if self.modal=="filters":
+                self._render_wall()
         self._submit("lut",develop.lut,(path,Path(path).stat().st_mtime_ns),accept)
+
+    def _export_tags(self, mid):
+        if not self.opt["tagDirs"]:
+            return []
+        return [self.db.tags[t]["name"] for t in self.records[mid].get("tags",[]) if t in self.db.tags]
 
     @Slot(result="QVariantMap")
     def exportPlan(self):
-        selected = self.selection()
-        ids = selected or self.targets()
+        ids = self.targets()
+        selected = self._mode == "grid" and bool(self._selection.intersection(ids))
         entries = []
-        copy_count = bake_count = stacks = pairs = 0
+        copy_count = bake_count = stacks = pairs = videos = 0
         for mid in ids:
             it = self._items.get(mid)
             if not it:
@@ -1459,10 +1735,12 @@ class Studio(QObject):
                 stacks += 1
             if pair:
                 pairs += 1
-            copy_count += 2 if pair else 1
-            bake_count += 1
+            outputs = max(1, len(self._export_tags(mid)))
+            videos += int(it.get("kind") == "video")
+            copy_count += outputs + (max(1, len(self._export_tags(twin_id))) if pair else 0)
+            bake_count += outputs
         return dict(entries=entries, count=len(entries), copyCount=copy_count,
-                    bakeCount=bake_count, stacks=stacks, pairs=pairs,
+                    bakeCount=bake_count, stacks=stacks, pairs=pairs, videos=videos,
                     selected=bool(selected), usingSelection=bool(selected))
 
     def _export_done(self, res, kind="export"):
@@ -1495,28 +1773,26 @@ class Studio(QObject):
         confirm = "打开文件夹" if dest and os.path.isdir(dest) else "知道了"
         self.dialog.emit(kind + "Done", title, "\n".join(lines), confirm, "关闭", False)
 
-    @Slot(bool)
+    @Slot(bool,result=bool)
     def exportFiles(self,bake):
-        ids=self.selection() or self.targets()
+        ids=self.targets()
         if not ids:
             self.notice.emit("没有可导出的照片 / Nothing to export")
-            return
+            return False
+        rows=[(dict(self._items[mid]), self.records[mid].get("edits",{}), self._export_tags(mid))
+              for mid in (ids if bake else self.physical(ids))]
         dest=QFileDialog.getExistingDirectory(None,"选择导出位置 / Export to",self._dialog_dir("exportDir"))
         if not dest:
-            return
+            return False
         self._remember_dir("exportDir",dest)
-        rows=[]
-        for mid in ids if bake else self.physical(ids):
-            rec=self.records[mid]
-            tags=[self.db.tags[t]["name"] for t in rec.get("tags",[]) if t in self.db.tags]
-            rows.append((dict(self._items[mid]),rec.get("edits",{}),tags if self.opt["tagDirs"] else []))
         self.notice.emit("正在导出 / Exporting…")
         self._submit("export",develop.export_files,(rows,dest,bake,self.opt["profiles"][:]),
                      lambda res:self._export_done(res,"export"),independent=True)
+        return True
 
     @Slot()
     def findRaw(self):
-        paths=[Path(self._items[i]["path"]) for i in self.physical(self.selection() or self.targets())]
+        paths=[Path(self._items[i]["path"]) for i in self.physical(self.targets())]
         stems={p.stem.casefold() for p in paths if p.suffix.lower() in (".jpg",".jpeg")}
         if not stems:
             self.notice.emit("请选择 JPEG / Select JPEGs")
@@ -1678,11 +1954,14 @@ class Studio(QObject):
 
     @Slot("QVariantList",bool)
     def band(self,ids,add):
+        if self.media.loading:
+            return
         if not add:
             self._selection.clear()
+            self.anchor=0
         self._selection.update(i for i in ids if i in self._positions)
         if ids and ids[-1] in self._positions:
-            self._focus=ids[-1]
+            self._focus=self.anchor=ids[-1]
         self._touch()
 
     @Slot()

@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from app.core.marks import is_fav
 from app.core.session import _key, _save
+from app.core.scanner import _natural_key
 
 MODULES = {
     "hist": ["clipping"],
@@ -23,10 +24,10 @@ MODULES = {
     "file": ["date", "dimensions", "bytes", "folder", "type", "hdr", "pair", "live", "duration"],
     "crop": ["aspect", "crop", "rotation", "angle"]
 }
-DEFAULTS = dict(gpu=True, autoHide=True, theme=0, language=1, square=False, advance=False, rounds=True, keep=True,
-                flat=False, merge=True, raw=False, fold=True, hdr=False, hdrConfigured=False, enlarge=True,
+DEFAULTS = dict(gpu=True, theme=0, language=1, square=False, advance=False, rounds=True, keep=True,
+                flat=False, merge=True, raw=False, fold=True, hdr=False, hdrConfigured=False, enlarge=False,
                 seconds=3, wheel=0, double=0, info=True, strip=True, hints=True,
-                sidebar=True, size=202, modules=list(MODULES), hidden=[], scheme=0,
+                sidebar=False, size=202, modules=list(MODULES), hidden=[], scheme=0,
                 bindings={}, profiles=[], offsets={}, tagDirs=True, editor="", exportDir="", rawDir="", version="2.1.0")
 KEYS = dict(folder="Ctrl+Shift+O", file="Ctrl+O", undo="Ctrl+Z", redo="Ctrl+Shift+Z",
             export="Ctrl+E", refresh="Ctrl+R", raw="Ctrl+Alt+R", settings="Ctrl+,",
@@ -38,9 +39,9 @@ KEYS = dict(folder="Ctrl+Shift+O", file="Ctrl+O", undo="Ctrl+Z", redo="Ctrl+Shif
             first="Alt+1", second="Alt+2", resume="Ctrl+Space", grid="G", film="H",
             **{f"star{i}":str(i) for i in range(6)})
 SCHEMES = [{}, dict(pick="P", play="Ctrl+P", prev="Left", next="Right", grid="G",
-                    zoom="Space", compare="C", edit="R"),
+                    compare="C", edit="R"),
            dict(pick="T", tags="Shift+T", clear="Shift+U", prev="Left", next="Right",
-                zoom="Space", **{f"star{i}":f"Ctrl+{i}" for i in range(6)})]
+                **{f"star{i}":f"Ctrl+{i}" for i in range(6)})]
 FACETS = ("camera", "lens", "focal", "type", "hdr", "iso", "aperture", "speed")
 PALETTE = ["#ff453a", "#ff9500", "#ffcc00", "#30c759", "#28baca", "#007aff", "#af52de", "#ff4280"]
 
@@ -68,6 +69,10 @@ class LibraryStore(QObject):
             data = {}
         self.records = data.get("records", {})
         self.options = {**deepcopy(DEFAULTS), **data.get("options", {})}
+        self.options.pop("autoHide", None)
+        # Older profiles saved the automatic upscaling default alongside user options.
+        if not self.options.get("fitOnOpenV2"):
+            self.options.update(enlarge=False, fitOnOpenV2=True)
         self.tabs = data.get("tabs", {})
         self.active = data.get("active", "")
         self.tags = data.get("tags", {})
@@ -174,11 +179,13 @@ def project(items, records, twins, hidden, filters, order, options):
         if any(item.get(k) not in values for k, values in params):
             continue
         if text and text not in item["name"].casefold() and (
-                mid not in twins or text not in items[twins[mid]]["name"].casefold()):
+                not options["merge"] or mid not in twins or text not in items[twins[mid]]["name"].casefold()):
             continue
         ids.append(mid)
     stats["unmarked"] = stats["new"] + stats["pending"]
-    if order == 1:
+    if order in (0, 1) and options.get("flat"):
+        ids.sort(key=lambda i: _natural_key(items[i]["name"]), reverse=order==1)
+    elif order == 1:
         ids.reverse()
     elif order in (2, 5):
         ids.sort(key=lambda i: items[i].get("clock") or items[i]["mtime"], reverse=(order == 5))

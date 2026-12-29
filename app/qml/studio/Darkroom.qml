@@ -3,313 +3,618 @@ import QtQuick.Controls
 import QtMultimedia
 import viewer
 import glass
+
 Item {
     id: room
-    readonly property bool single: ui.v.mode==="single"
-    readonly property bool pk: ui.v.mode==="pk"
-    readonly property bool burst: single&&ui.cur.stack>1
-    property real factor:1
-    property bool nativeMode:false
-    property real cx:0.5
-    property real cy:0.5
-    property string motion:""
-    property bool asleep:false
-    property bool hidden:asleep && ui.o.autoHide && ui.visibility===Window.FullScreen && !ui.modal
-    HoverHandler {onPointChanged:{room.asleep=false;idle.restart()}}
-    Timer {id:idle;running:true;interval:2600;onTriggered:room.asleep=true}
-    property int mid:ui.v.mid
-    property var pane: {panels.count;return panels.itemAt(ui.v.active)}
-    readonly property bool menuOpen: liveMenu.opened
-    function closeMenu(){liveMenu.close()}
-    function zoom(){
-        if (!single && !ui.linked && pane) {
-            pane.localNative=!pane.localNative
-            pane.localZoom=1
-            pane.localX=pane.localY=0.5
-        } else {nativeMode=!nativeMode;factor=1;cx=cy=0.5}
+    objectName: "studioDarkroom"
+    readonly property bool single: ui.v.mode === "single"
+    readonly property bool pk: ui.v.mode === "pk"
+    readonly property bool finalRound: pk && ui.v.slots.length === 1
+    readonly property bool videoFile: ui.cur.kind === "video"
+    readonly property bool editing: ui.modal === "edit"
+    readonly property bool chrome: !editing
+    readonly property bool narrow: width < 1000
+    readonly property int mid: ui.v.mid
+    readonly property var pane: {
+        const active = panels.count && panels.itemAt(ui.v.active)
+        return active ? active.viewer : null
     }
-    function space(){
-        if(movie.source.toString())movie.playbackState===MediaPlayer.PlayingState?movie.pause():movie.play()
+    readonly property bool menuOpen: liveMenu.opened
+    readonly property bool stripVisible: film.visible
+    property bool detail: false
+    readonly property bool ringMode: single && !detail && !editing && !videoFile && !motion && !ui.playing
+    onEditingChanged: if (editing) openDetail()
+    function resetFit() {
+        nativeMode = false
+        factor = 1
+        cx = cy = 0.5
+    }
+    function openDetail() {
+        if (!detail && single) resetFit()
+        detail = true
+    }
+    Timer { id: openingClick; interval: Qt.styleHints.mouseDoubleClickInterval }
+    function returnToRing() {
+        if (!single || !detail || videoFile) return false
+        resetFit()
+        detail = false
+        return true
+    }
+    Connections {
+        target: ui
+        function onGuidesChanged() { if (ui.guides) room.openDetail() }
+        function onPeakingChanged() { if (ui.peaking) room.openDetail() }
+        function onShowAFChanged() { if (ui.showAF) room.openDetail() }
+    }
+    property string motion: ""
+    property real factor: 1
+    property bool nativeMode: false
+    property real cx: 0.5
+    property real cy: 0.5
+    property bool animationPaused: false
+
+    function closeMenu() { liveMenu.close() }
+    function hint(key) { return ui.l(key) + (ui.o.keys[key] ? "   "+ui.o.keys[key] : "") }
+    function zoom() {
+        if (!pane || videoFile) return
+        openDetail()
+        pane.changeView(1, !pane.zoomed, 0.5, 0.5)
+    }
+    function space(toggleRing) {
+        if (ringMode) { openDetail(); return }
+        if (video.visible) {
+            if (movie.playbackState === MediaPlayer.PlayingState) movie.pause()
+            else movie.play()
+        } else if (single && viewerBridge.animationSource) animationPaused = !animationPaused
+        else if (toggleRing && single && !videoFile && !ui.playing) returnToRing()
         else zoom()
     }
-    function zoomText(){
-        let p=room.pane
-        if(!p || !p.iw) return "…"
-        let pct=Math.round(p.ratio*100*ui.factor*Screen.devicePixelRatio)
-        if(p.nativePixels) return "1:1 100%"
-        if(Math.abs(p.zoom-1)<0.015) return ui.t("适合 ","Fit ")+pct+"%"
-        return ui.t("缩放 ","Zoom ")+pct+"%"
+    function zoomText() {
+        if (!pane || !pane.iw) return "…"
+        const pct = Math.round(pane.ratio * 100 * pane.dpr)
+        if (pane.nativePixels) return "1:1  ·  100%"
+        return (pane.zoomed ? "" : ui.t("适应 ","Fit ")) + pct + "%"
     }
-    function follow(){
-        let i=Studio.strip.indexOf(mid)
-        if(i>=0){
-            film.positionViewAtIndex(i,ListView.Center)
-            App.mediaModel.setViewportIds(Studio.strip.slice(Math.max(0,i-12),i+13))
-        }
-    }
-    onMidChanged:{
-        motion=""
-        if(single){nativeMode=false;factor=1;cx=cy=0.5}
-
-        Qt.callLater(follow)
-    }
-    Component.onCompleted:{Qt.callLater(follow);syncSize()}
-    function syncSize(){viewerBridge.requestImage(Math.round(stage.width),Math.round(stage.height),Screen.devicePixelRatio*ui.factor)}
-    onWidthChanged:Qt.callLater(syncSize)
-    Connections {
-        target:Studio
-        function onMotionReady(id,url){if(room.mid===id)room.motion=url}
-    }
-    Item {
-        id: stage
-        // Reflect the active photograph only in the glass. The viewing surface stays neutral.
-        Rectangle {
-            id:stageBase
-            anchors.fill:parent
-            property var tones:Studio.histogram.tones || []
-            gradient: Gradient {
-                orientation:Gradient.Horizontal
-                GradientStop {position:0;color:stageBase.tones[0]||"#18202e";Behavior on color{ColorAnimation{duration:260}}}
-                GradientStop {position:.5;color:stageBase.tones[1]||"#253048";Behavior on color{ColorAnimation{duration:260}}}
-                GradientStop {position:1;color:stageBase.tones[2]||"#18202e";Behavior on color{ColorAnimation{duration:260}}}
+    function toggleLink() {
+        // Carry the current frame into the other mode instead of jumping to
+        // the last offset that happened to be stored there.
+        if (ui.linked) {
+            for (let n = 0; n < panels.count; ++n) {
+                const p = panels.itemAt(n).viewer
+                p.localZoom = factor
+                p.localNative = nativeMode
+                p.localX = cx
+                p.localY = cy
             }
-            Rectangle {anchors.fill:parent;color:"#a5090b10"}
+        } else if (pane) {
+            factor = pane.zoom
+            nativeMode = pane.nativePixels
+            cx = pane.focusX
+            cy = pane.focusY
         }
-        Rectangle {anchors.fill:parent;color:"#090b10"}
-        width:parent.width-(ui.o.info||ui.modal==="edit"?300:0);height:parent.height
+        ui.linked = !ui.linked
+    }
+    function syncSize() {
+        if (pane && pane.width > 0 && pane.height > 0)
+            viewerBridge.requestImage(Math.round(pane.width), Math.round(pane.height), pane.dpr)
+    }
+    onMidChanged: {
+        motion = ""
+        animationPaused = false
+        if (single) resetFit()
+    }
+    onPaneChanged: Qt.callLater(syncSize)
+    Component.onCompleted: Qt.callLater(syncSize)
+    Connections {
+        target: Studio
+        function onMotionReady(id, url) { if (room.mid === id && room.single) room.motion = url }
+    }
+    component Divider: Rectangle {
+        y: 6; width: 1; height: 20; color: ui.line
+    }
+
+    Rectangle {
+        id: top
+        y: 33; height: 49; width: parent.width
+        color: ui.panel
+        visible: room.chrome
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: ui.line }
+        Btn {
+            id: back
+            x: 10; y: 8
+            icon: "chevronleft"
+            label: room.pk ? ui.t("暂停","Pause") : ui.t("图库","Library")
+            tip: room.pk ? ui.t("暂停淘汰赛并返回图库   Esc","Pause tournament and return to library   Esc")
+                         : ui.t("返回图库","Back to library")+"   "+ui.o.keys.grid
+            onHit: { ui.playing = false; Studio.leave() }
+        }
+        Divider { x: back.x+back.width+9; y: 14 }
+        Column {
+            x: back.x+back.width+24
+            width: Math.max(0, topActions.x-x-14)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
+            Txt {
+                width: parent.width
+                text: room.pk ? (room.finalRound ? ui.t("最终胜者","Finalist") :
+                      ui.t("淘汰赛 · 第 ","Tournament · Round ")+ui.v.round+" / "+(film.ids.length-1)+ui.t(" 轮",""))
+                      : (room.single ? "" : ui.t("对比  ·  ","Compare  ·  "))+(ui.cur.name || "")
+                font.bold: true; font.pixelSize: 14; elide: Text.ElideMiddle
+                HoverHandler { id: nameHover }
+                ToolTip.visible: nameHover.hovered && truncated
+                ToolTip.text: text
+                ToolTip.delay: 400
+            }
+            Txt {
+                width: parent.width
+                font.pixelSize: 11; color: ui.muted
+                text: room.pk ? (room.finalRound ? ui.t("确认后将此照片标为入选","Confirm to mark this photo as picked") :
+                                    ui.t("← / → 选胜者","← / → to choose")+"     "+ui.o.keys.undo+ui.t(" 撤回"," to undo"))
+                      : [(ui.v.index+1)+" / "+ui.st.visible, room.single ? ui.cur.type : "",
+                         room.single && ui.cur.width && ui.cur.height ? ui.cur.width+" × "+ui.cur.height : "",
+                         room.single ? "" : ui.t("标记仅作用于蓝框照片","Flags apply to the active frame")].filter(Boolean).join("    ·    ")
+            }
+        }
+        Row {
+            id: topActions
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            y: 8; spacing: 4
+            Btn {
+                visible: room.single && !room.videoFile && !ui.playing
+                label: room.ringMode ? ui.t("详情","Detail") : ui.t("圆环","Ring")
+                onHit: room.detail ? room.returnToRing() : room.openDetail()
+            }
+            Btn {
+                visible: room.single
+                enabled: ui.playing || ui.v.index+1 < ui.st.visible
+                icon: ui.playing ? "" : "play"
+                active: ui.playing
+                label: ui.playing ? ui.t("暂停放映","Pause slides") : ""
+                tip: room.hint("play")
+                onHit: ui.run("play")
+            }
+            Btn {
+                visible: ui.gpu && ui.o.hdr && ["Gain map","PQ","HLG"].includes(ui.cur.hdr)
+                label: "HDR"
+                tip: ui.t("在 HDR 屏幕预览原片","View original on an HDR display")
+                onHit: Studio.openHdr()
+            }
+            Btn {
+                visible: !room.videoFile
+                icon: active ? "fit" : "zoomin"
+                active: !!room.pane && room.pane.zoomed
+                label: room.zoomText()
+                px: 12; width: 116
+                tip: (active ? ui.t("适应窗口","Fit to window") : ui.t("查看实际像素","Actual pixels"))+"   "+ui.o.keys.zoom
+                onHit: room.zoom()
+            }
+            Btn {
+                visible: !room.single && !room.finalRound
+                icon: "link"
+                label: ui.linked ? ui.t("联动","Linked") : ui.t("独立","Unlinked")
+                tip: ui.t("联动缩放与平移","Link zoom and pan")
+                active: ui.linked
+                onHit: room.toggleLink()
+            }
+            Divider {}
+            Btn { icon: "list"; tip: ui.t("按状态筛选并返回图库","Filter by flag and return to library"); onHit: ui.pop("selection",this) }
+            Btn { icon: "search"; tip: room.hint("palette"); onHit: ui.pop("palette") }
+            Btn { icon: "film"; active: film.visible; tip: room.hint("film"); onHit: ui.toggle("strip") }
+            Btn { icon: "panel"; active: !room.ringMode && ui.o.info; tip: room.hint("info"); onHit: ui.toggle("info") }
+            Btn {
+                icon: "fit"; active: ui.visibility === Window.FullScreen
+                tip: (active ? ui.t("退出全屏","Exit full screen") : ui.l("full"))+"   "+ui.o.keys.full
+                onHit: ui.run("full")
+            }
+            Divider {}
+            Btn { icon: "arrowupload"; label: ui.l("export"); tip: room.hint("export"); onHit: ui.pop("export") }
+            Btn { icon: "more"; tip: ui.t("更多操作","More actions"); onHit: ui.pop("more",this) }
+        }
+    }
+
+    // Keep Editor.qml's crop frame and the image aligned.
+    Rectangle {
+        id: canvas
+        color: "#090a0c"
+        y: top.y+top.height
+        width: room.width - (room.editing ? 300 : room.chrome && !room.ringMode && ui.o.info ? inspector.width : 0)
+        height: room.height - y - (room.editing ? 63
+                                   : bottom.height + bottom.anchors.bottomMargin + (film.visible ? film.height : 0))
+        readonly property int cols: ui.v.slots.length === 4 ? 2 : Math.max(1,ui.v.slots.length)
+        readonly property int rows: ui.v.slots.length === 4 ? 2 : 1
+        ViewerRing {
+            id: carousel
+            objectName: "studioRing"
+            anchors.fill: parent
+            bridge: viewerBridge
+            pixelDensityLimit: ui.o.enlarge ? 0 : Screen.devicePixelRatio * ui.factor
+            active: room.ringMode
+            visible: active
+            enabled: false
+        }
+        MouseArea {
+            anchors.fill: parent
+            visible: room.ringMode
+            onClicked: mouse => {
+                const idx = carousel.indexAt(mouse.x, mouse.y)
+                if (idx < 0) return
+                if (idx !== ui.v.index) Studio.show(Studio.atIndex(idx))
+                openingClick.restart()
+                room.openDetail()
+            }
+            onWheel: wheel => {
+                if (wheel.angleDelta.y) Studio.step(wheel.angleDelta.y < 0 ? 1 : -1)
+            }
+        }
         Repeater {
-            id:panels
-            model:ui.v.slots.length
-            PixelPane {
-                id: paneItem
+            id: panels
+            model: ui.v.slots.length
+            Item {
+                id: slot
+                visible: !room.ringMode
                 required property int index
-                property int count:ui.v.slots.length
-                property int cols:count>3?2:count
-                property int media:Number(ui.v.slots[index]||0)
-                property var dataMap:{ui.st.revision;return Studio.photo(media)}
-                property bool selected:ui.v.active===index
-                property bool pinned:ui.v.pins.includes(index)
-                property bool share:ui.linked||room.single
-                property real localZoom:1
-                property real localX:0.5
-                property real localY:0.5
-                property bool localNative:false
-                token:"studio"+index
-                photo:dataMap
-                studioMode:true
-                uiScale:ui.factor
-                edits:selected && ui.draft?ui.draft:(dataMap.edits||{})
-                gpu:ui.gpu
-                lookup:Studio.atlases[edits.filter]||{}
-                peaking:ui.peaking
-                property bool showPoints:ui.showAF && media>0 && dataMap.kind!=="video"
-                function readAF(){if(showPoints)Studio.focusPoints(media)}
-                onShowPointsChanged:Qt.callLater(readAF)
-                onMediaChanged:Qt.callLater(readAF)
-                points:showPoints?(dataMap.af||[]):[]
-                rendered:gpu && (!ui.o.hdr || !dataMap.hdr || dataMap.hdr==="SDR")?"":dataMap.rendered||""
-                enlarge:ui.o.enlarge||ui.modal==="edit"
-                wheelMode:ui.o.wheel
-                doubleBack:ui.o.double===1
-                onBack:Studio.leave()
-                onTurn:delta=>room.single?Studio.step(delta):room.pk?undefined:Studio.swap(index,delta)
-                color:"#070709"
-                x:(index%cols)*width
-                y:82+Math.floor(index/cols)*height
-                width:stage.width/cols
-                height:(stage.height-(ui.o.strip?218:145))/(count>3?2:1)
-                zoom:ui.modal==="edit"?1:share?room.factor:localZoom
-                nativePixels:ui.modal==="edit"?false:share?room.nativeMode:localNative
-                focusX:share?room.cx:localX
-                focusY:share?room.cy:localY
-                onActivated:if(!selected)Studio.activate(index)
-                onChangeView:(z,n,fx,fy)=>{
-                    if(share){room.factor=z;room.nativeMode=n;room.cx=fx;room.cy=fy}
-                    else{localZoom=z;localNative=n;localX=fx;localY=fy}
+                property alias viewer: paneItem
+                readonly property int media: Number(ui.v.slots[index] || 0)
+                readonly property var dataMap: { ui.st.revision; return Studio.photo(media) }
+                readonly property bool selected: ui.v.active === index
+                readonly property bool pinned: ui.v.pins.includes(index)
+                readonly property bool replaceable: !room.pk && !pinned && ui.st.visible > ui.v.slots.length
+                readonly property int column: index % canvas.cols
+                x: Math.round(canvas.width * column / canvas.cols)
+                y: Math.round(canvas.height * Math.floor(index / canvas.cols) / canvas.rows)
+                width: Math.round(canvas.width * (column+1) / canvas.cols) - x
+                height: Math.round(canvas.height * (Math.floor(index/canvas.cols)+1) / canvas.rows) - y
+                PixelPane {
+                    id: paneItem
+                    readonly property bool share: ui.linked || room.single
+                    property real localZoom: 1
+                    property real localX: 0.5
+                    property real localY: 0.5
+                    property bool localNative: false
+                    token: "studio"+slot.index
+                    photo: slot.dataMap
+                    studioMode: true
+                    uiScale: ui.factor
+                    edits: slot.selected && ui.draft ? ui.draft : (slot.dataMap.edits || {})
+                    gpu: ui.gpu
+                    lookup: Studio.atlases[edits.filter] || {}
+                    peaking: ui.peaking
+                    readonly property bool showPoints: ui.showAF && slot.media>0 && slot.dataMap.kind !== "video"
+                    function readAF() { if (showPoints) Studio.focusPoints(slot.media) }
+                    onShowPointsChanged: Qt.callLater(readAF)
+                    onMidChanged: Qt.callLater(readAF)
+                    points: showPoints ? (slot.dataMap.af || []) : []
+                    rendered: gpu && (!ui.o.hdr || !slot.dataMap.hdr || slot.dataMap.hdr === "SDR") ? "" : slot.dataMap.rendered || ""
+                    enlarge: ui.o.enlarge || room.editing
+                    wheelMode: ui.o.wheel
+                    ignoreOpeningDoubleClick: openingClick.running
+                    doubleBack: ui.o.double === 1
+                    onBack: { ui.playing = false; Studio.leave() }
+                    onTurn: delta => {
+                        if (room.single) Studio.step(delta)
+                        else if (slot.replaceable) Studio.swap(slot.index,delta)
+                    }
+                    color: canvas.color
+                    y: slotBar.visible ? slotBar.height : 0
+                    width: parent.width
+                    height: parent.height-y
+                    onWidthChanged: if (slot.selected) Qt.callLater(room.syncSize)
+                    onHeightChanged: if (slot.selected) Qt.callLater(room.syncSize)
+                    onDprChanged: if (slot.selected) Qt.callLater(room.syncSize)
+                    zoom: room.editing ? 1 : share ? room.factor : localZoom
+                    nativePixels: room.editing ? false : share ? room.nativeMode : localNative
+                    focusX: share ? room.cx : localX
+                    focusY: share ? room.cy : localY
+                    onActivated: if (!slot.selected) Studio.activate(slot.index)
+                    onChangeView: (z,n,fx,fy) => {
+                        if (!slot.selected) Studio.activate(slot.index)
+                        if (share) { room.factor=z; room.nativeMode=n; room.cx=fx; room.cy=fy }
+                        else { localZoom=z; localNative=n; localX=fx; localY=fy }
+                    }
+                    AnimatedImage {
+                        visible: !!source.toString() && status === Image.Ready
+                        source: room.single && !room.editing ? viewerBridge.animationSource : ""
+                        x: paneItem.offsetX; y: paneItem.offsetY
+                        width: paneItem.dw; height: paneItem.dh
+                        fillMode: Image.PreserveAspectFit
+                        playing: visible
+                        paused: room.animationPaused
+                        asynchronous: true; cache: false
+                    }
+                    Repeater {
+                        model: ui.guides && !room.editing ? 2 : 0
+                        Item {
+                            required property int index
+                            x: paneItem.offsetX; y: paneItem.offsetY; width: paneItem.dw; height: paneItem.dh
+                            Rectangle { x: parent.width*(index+1)/3; width: 1; height: parent.height; color: "#99ffffff" }
+                            Rectangle { y: parent.height*(index+1)/3; height: 1; width: parent.width; color: "#99ffffff" }
+                        }
+                    }
                 }
-                Repeater {
-                    model:ui.guides?2:0
-                    Item {
-                        required property int index
-                        x:paneItem.offsetX;y:paneItem.offsetY;width:paneItem.dw;height:paneItem.dh
-                        Rectangle{x:parent.width*(index+1)/3;width:1;height:parent.height;color:"#99ffffff"}
-                        Rectangle{y:parent.height*(index+1)/3;height:1;width:parent.width;color:"#99ffffff"}
+
+                Rectangle {
+                    id: slotBar
+                    visible: !room.single && room.chrome
+                    width: parent.width; height: 35
+                    color: slot.selected ? ui.tint : "#1c2028"
+                    Btn {
+                        x: 5; y: 4; height: 27; width: 27
+                        solid: slot.selected
+                        label: String(slot.index+1)
+                        tip: ui.t("设为当前照片","Activate this photo")
+                        onHit: Studio.activate(slot.index)
+                    }
+                    Txt {
+                        x: 40; width: Math.max(0,slotActions.x-x-4); height: parent.height
+                        font.bold: slot.selected; font.pixelSize: 12; elide: Text.ElideMiddle
+                        color: swapMouse.containsMouse && slot.replaceable ? ui.blue : ui.ink
+                        text: slot.dataMap.name || ""
+                        MouseArea {
+                            id: swapMouse
+                            anchors.fill: parent
+                            hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            ToolTip.visible: containsMouse && !pressed
+                            ToolTip.delay: 400
+                            ToolTip.text: parent.text + (slot.replaceable ? ui.t(" · 点击换片"," · Click to replace") : "")
+                            onClicked: {
+                                Studio.activate(slot.index)
+                                if (slot.replaceable) ui.pop("replace")
+                            }
+                        }
+                    }
+                    Row {
+                        id: slotActions
+                        anchors.right: parent.right
+                        anchors.rightMargin: 5
+                        y: 3; spacing: 1
+                        Txt {
+                            visible: !!slot.dataMap.stars && slot.width >= 224
+                            width: 28; height: 29
+                            text: "★"+(slot.dataMap.stars || 0); color: "#ffce59"
+                        }
+                        Btn {
+                            visible: !room.pk
+                            icon: "pin"; glyph: 16; width: 28; height: 29
+                            active: slot.pinned; solid: active
+                            tip: active ? ui.t("取消固定","Unpin") : ui.t("固定此照片","Pin this photo")
+                            onHit: Studio.pin(slot.index)
+                        }
+                        Repeater {
+                            model: room.pk ? 0 : 2
+                            Btn {
+                                required property int index
+                                icon: index ? "chevronright" : "chevronleft"
+                                tip: index ? ui.t("换为下一张","Replace with next") : ui.t("换为上一张","Replace with previous")
+                                glyph: 14; width: 27; height: 29
+                                enabled: slot.replaceable
+                                onHit: Studio.swap(slot.index,index ? 1 : -1)
+                            }
+                        }
+                        Btn {
+                            visible: room.pk && !room.finalRound
+                            label: slot.index ? ui.t("右胜  →","Right wins  →") : ui.t("←  左胜","←  Left wins")
+                            height: 29; px: 12; bold: true; tone: ui.blue; color: ui.tile
+                            onHit: Studio.chooseWinner(slot.index)
+                        }
                     }
                 }
                 Rectangle {
-                    visible:!room.single;anchors.fill:parent;color:"transparent"
-                    border.color:paneItem.selected?"#80007aff":ui.line;border.width:paneItem.selected?2:1
-                }
-                Card {
-                    x:9;y:6;visible:!room.single
-                    width:Math.min(parent.width-18,324);height:31;radius:16;color:"#ed121217"
-                    border.color:paneItem.selected?ui.blue:ui.line
-                    Row {
-                        anchors.centerIn:parent;spacing:3
-                        Btn {width:23;height:23;label:String(index+1);chip:true;color:paneItem.selected?ui.blue:ui.hover;onHit:Studio.activate(index)}
-                        Btn {icon:"pin";glyph:13;width:25;height:24;active:paneItem.pinned;enabled:!room.pk;onHit:Studio.pin(index)}
-                        Txt {text:paneItem.dataMap.name||"";width:Math.max(18,parent.parent.width-(room.pk?110:165));height:24;font.bold:true;font.pixelSize:12;elide:Text.ElideMiddle
-                            MouseArea {anchors.fill:parent;enabled:!room.pk&&!paneItem.pinned;cursorShape:Qt.PointingHandCursor;onClicked:{Studio.activate(paneItem.index);ui.pop("replace")}}
-                        }
-                        Txt {text:paneItem.dataMap.stars?"★"+paneItem.dataMap.stars:"";width:26;height:24;color:"#ffd524"}
-                        Btn {visible:!room.pk;icon:"chevronleft";glyph:13;enabled:!paneItem.pinned;height:24;onHit:Studio.swap(index,-1)}
-                        Btn {visible:!room.pk;icon:"chevronright";glyph:13;enabled:!paneItem.pinned;height:24;onHit:Studio.swap(index,1)}
-                        Btn {visible:room.pk;icon:"checkmark";height:24;active:true;onHit:Studio.chooseWinner(index)}
-                    }
+                    visible: !room.single && !room.finalRound
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: slot.selected ? ui.blue : ui.line
+                    border.width: slot.selected ? 2 : 1
                 }
             }
         }
-        AnimatedImage {anchors.fill:parent;anchors.topMargin:81;anchors.bottomMargin:134;source:room.single?viewerBridge.animationSource:"";fillMode:Image.PreserveAspectFit;playing:visible;asynchronous:true;cache:false}
-        VideoOutput {id:video;anchors.fill:parent;anchors.topMargin:81;anchors.bottomMargin:134;visible:!!movie.source.toString()}
+
+        VideoOutput {
+            id: video
+            anchors.fill: parent
+            visible: !!movie.source.toString() && movie.error === MediaPlayer.NoError
+        }
         MediaPlayer {
-            id:movie;videoOutput:video;audioOutput:AudioOutput{id:sound}
-            source:room.single?(room.motion||viewerBridge.videoSource):""
-            autoPlay:true
-            onErrorOccurred:(error,reason)=>ui.toast(reason)
-            onMediaStatusChanged:if(mediaStatus===MediaPlayer.EndOfMedia&&room.motion)room.motion=""
+            id: movie
+            videoOutput: video
+            audioOutput: AudioOutput { id: sound }
+            source: room.single ? (room.motion || viewerBridge.videoSource) : ""
+            autoPlay: true
+            onErrorOccurred: (error,reason) => { ui.toast(reason); room.motion = "" }
+            onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia && room.motion) room.motion = ""
         }
-        Row {
-            visible:video.visible&&!room.hidden;y:stage.height-166;anchors.horizontalCenter:parent.horizontalCenter
-            function time(ms){let n=Math.floor(ms/1000);return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")}
-            Btn {label:movie.playbackState===MediaPlayer.PlayingState?"Ⅱ":"▶";onHit:room.space()}
-            Skid {width:Math.min(340,stage.width-360);from:0;to:Math.max(1,movie.duration);value:movie.position;onMoved:movie.position=value}
-            Txt {height:28;text:parent.time(movie.position)+" / "+parent.time(movie.duration)}
-            Btn {label:sound.muted?"×":"♫";onHit:sound.muted=!sound.muted}
-            Skid {width:76;value:sound.volume;onMoved:sound.volume=value}
-            Btn {label:movie.playbackRate+"×";onHit:movie.playbackRate=movie.playbackRate>=2?.5:movie.playbackRate+.5}
-        }
-        Txt {
-            visible:room.pk && stage.width>640;anchors.horizontalCenter:parent.horizontalCenter;y:44
-            text:ui.v.slots.length===1?ui.t("Enter 确认胜出","Enter to confirm"):
-                ui.t("第 ","Round ")+ui.v.round+ui.t(" 轮    ← / →  选胜者     Ctrl+Z  撤回     Esc  暂停","   ← / →  Choose    Esc  Pause")
-            color:ui.muted;font.pixelSize:12
-        }
-        Btn {x:12;y:40;icon:"chevronleft";tip:ui.t("返回网格","Back to grid")+"  "+ui.o.keys.grid;onHit:Studio.leave()}
-        Txt {x:48;y:39;text:ui.cur.name||"";font.bold:true;width:room.pk?Math.max(80,parent.width/2-245):parent.width-340}
-        Txt {x:48;y:56;text:(ui.v.index+1)+" / "+ui.st.visible;font.pixelSize:11;color:ui.muted}
-        Btn {
-            visible:ui.playing;anchors.horizontalCenter:parent.horizontalCenter;y:40;chip:true;color:ui.tile
-            label:ui.t("Ⅱ  暂停播放   P","Ⅱ  Pause   P");onHit:ui.playing=false
+        Rectangle {
+            visible: video.visible && room.chrome
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 44; width: playback.width+20; radius: 9
+            color: "#ef191c24"; border.color: ui.line
+            Row {
+                id: playback
+                anchors.centerIn: parent
+                spacing: 5
+                function time(ms) {
+                    const n = Math.floor(ms/1000)
+                    return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")
+                }
+                Btn {
+                    readonly property bool playing: movie.playbackState === MediaPlayer.PlayingState
+                    icon: playing ? "" : "play"; label: playing ? "Ⅱ" : ""; width: 32
+                    tip: playing ? ui.t("暂停","Pause") : ui.t("播放","Play")
+                    onHit: room.space()
+                }
+                Skid {
+                    y: 3; width: Math.min(340,canvas.width-400)
+                    enabled: movie.seekable
+                    from: 0; to: Math.max(1,movie.duration); value: movie.position
+                    onMoved: movie.position = value
+                }
+                Txt { height: 32; text: playback.time(movie.position)+" / "+playback.time(movie.duration); font.pixelSize: 12 }
+                Btn {
+                    label: sound.muted ? ui.t("取消静音","Unmute") : ui.t("静音","Mute")
+                    active: sound.muted
+                    onHit: sound.muted = !sound.muted
+                }
+                Skid { y: 3; width: 72; value: sound.volume; onMoved: { sound.volume=value; sound.muted=false } }
+                Btn {
+                    label: movie.playbackRate+"×"
+                    tip: ui.t("切换播放速度","Cycle playback speed")
+                    onHit: movie.playbackRate = movie.playbackRate >= 2 ? 0.5 : movie.playbackRate+0.5
+                }
+            }
         }
         Repeater {
-            model:room.single?2:0
-            Btn {required property int index;x:index?stage.width-54:14;y:stage.height/2-20;width:42;height:42;chip:true;color:"#bd212126";border.color:ui.line;icon:index?"chevronright":"chevronleft";tip:(index?ui.l("next")+"  "+ui.o.keys.next:ui.l("prev")+"  "+ui.o.keys.prev);onHit:Studio.step(index?1:-1)}
-        }
-        LiquidCapsule {
-            id:stripBox;backdrop:stageBase;legibility:.78
-            Component.onCompleted:stripIn.start()
-            NumberAnimation {id:stripIn;target:stripBox;property:"scale";from:.95;to:1;duration:330;easing.type:Easing.OutBack}
-            visible:ui.o.strip&&!room.hidden
-            anchors.horizontalCenter:parent.horizontalCenter;y:stage.height-129
-            height:64;width:Math.min(stage.width-30,room.burst?1000:Math.max(120,Studio.strip.length*68+52))
-            Ico {x:20;y:25;width:14;visible:room.burst;icon:"stack"}
-            Txt {x:39;height:64;visible:room.burst;text:(ui.cur.series==="AI"?"AI":ui.cur.series==="Bracket"?"包围":ui.cur.series==="Pixel Shift"?"偏移":ui.l("burst"))+"  "+(Studio.strip.indexOf(room.mid)+1)+"/"+Studio.strip.length;font.pixelSize:12}
-            ListView {
-                id:film;y:7;x:room.burst?132:24
-                width:parent.width-x-(room.burst?actions.width+24:24);height:50
-                boundsBehavior:Flickable.StopAtBounds
-                WheelHandler {
-                    onWheel:e=>{
-                        film.contentX=Math.max(0,Math.min(film.contentWidth-film.width,film.contentX-(e.angleDelta.y||e.angleDelta.x)))
-                        e.accepted=true
-                    }
-                }
-                model:Studio.strip;orientation:ListView.Horizontal;clip:true;cacheBuffer:180
-                onCountChanged:Qt.callLater(room.follow)
-                delegate:Item {
-                    required property int modelData
-                    required property int index
-                    width:68;height:50
-                    RoundedImage {
-                        anchors.centerIn:parent;width:63;height:46
-                        Thumb {anchors.fill:parent;mid:modelData;edge:160;fillMode:Image.PreserveAspectCrop;clip:true}
-                    }
-                    Rectangle {anchors.fill:parent;color:"transparent";border.width:2;radius:8;border.color:modelData===room.mid?ui.blue:"transparent"}
-                    Txt {x:3;y:29;text:ui.v.score[modelData]!==undefined?ui.v.score[modelData]+"%":"";font.bold:true}
-                    MouseArea {anchors.fill:parent;onClicked:room.single?Studio.show(modelData):Studio.activate(ui.v.slots.indexOf(modelData))}
-                }
-            }
-            Row {
-                id:actions;visible:room.burst;anchors.right:parent.right;anchors.rightMargin:20;y:17;spacing:6
-                Btn {icon:"focus";label:ui.l("best");color:ui.tile;onHit:Studio.sharpest()}
-                Btn {label:ui.l("all");color:ui.tile;onHit:Studio.select(0,4)}
-                Btn {id:liveBtn;visible:stage.width>890;label:"◎ "+ui.l("live");color:ui.tile;onHit:{let p=liveBtn.mapToItem(room,0,liveBtn.height+4);liveMenu.popup(p.x,p.y)}}
-            }
-        }
-        Row {
-            id:bottom;visible:!room.hidden;anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-56;spacing:8
-            property real reveal:0
-            Component.onCompleted:reveal=1
-            Behavior on reveal {NumberAnimation {duration:380;easing.type:Easing.OutBack;easing.overshoot:2}}
-            scale:Math.min(1,(stage.width-16)/width)*(.91+.09*reveal)
-            opacity:Math.min(1,reveal*2)
-            LiquidCapsule {
-                backdrop:stageBase;legibility:.80
-                height:46;width:rating.width+22
-                Row {
-                    id:rating;anchors.centerIn:parent;spacing:4
-                    Stars {rating:ui.cur.stars||0;size:28}
-                    Btn {icon:"checkmark";label:ui.l("pick");tip:ui.l("pick")+"  "+ui.o.keys.pick;active:ui.cur.status==="pick";tone:"#65e5a2";onHit:ui.run(active?"clear":"pick")}
-                    Btn {icon:"dismiss";label:ui.l("reject");tip:ui.l("reject")+"  "+ui.o.keys.reject;active:ui.cur.status==="reject";tone:"#ff8277";onHit:ui.run(active?"clear":"reject")}
-                    Btn {icon:"tag";tip:ui.l("tags")+"  "+ui.o.keys.tags;onHit:ui.pop("tags")}
-                }
-            }
-            LiquidCapsule {
-                backdrop:stageBase;legibility:.80
-                height:46;width:controls.width+20
-                Row {
-                    id:controls;anchors.centerIn:parent;spacing:4
-                    Btn {icon:"list";tip:ui.t("按状态筛选","Filter by flag");onHit:ui.pop("selection")}
-                    Btn {icon:"focus";tip:ui.l("af")+"  "+ui.o.keys.af;active:ui.showAF;onHit:ui.run("af")}
-                    Btn {icon:"tune";tip:ui.t("峰值对焦","Focus peaking");active:ui.peaking;enabled:ui.gpu;onHit:ui.peaking=!ui.peaking}
-                    Btn {icon:"eye";tip:ui.l("zoom")+"  "+ui.o.keys.zoom;active:room.pane?room.pane.nativePixels:false;onHit:room.zoom()}
-                    Btn {icon:"grid";tip:ui.t("构图参考线","Composition guides");active:ui.guides;onHit:ui.guides=!ui.guides}
-                    Repeater {
-                        model:["filters","edit","rotate","compare"]
-                        Btn {required property string modelData;required property int index;icon:["filter","exposure","rotate","compare"][index];label:stage.width>965&&index===1?ui.t("调色","Edit"):"";tip:ui.l(modelData)+"  "+(ui.o.keys[modelData]||"");active:index===3&&!room.single;onHit:ui.run(modelData)}
-                    }
-                    Btn {visible:!!ui.cur.live;label:"◎";onHit:Studio.playMotion(room.mid)}
-                }
-            }
-            LiquidCapsule {
-                backdrop:stageBase;legibility:.80
-                visible:!room.single;height:46;width:extra.width+18
-                Row {
-                    id:extra;anchors.centerIn:parent
-                    Btn {icon:"link";tip:ui.t("联动缩放与平移","Link zoom and pan");active:ui.linked;onHit:ui.linked=!ui.linked}
-                    Btn {visible:!room.pk;label:ui.t("退出对比","Exit");active:true;onHit:Studio.show(room.mid)}
-                    Btn {visible:room.pk&&ui.v.slots.length>1;label:ui.t("←  左胜","←  Left");color:ui.tile;onHit:Studio.chooseWinner(0)}
-                    Btn {visible:room.pk&&ui.v.slots.length>1;label:ui.t("右胜  →","Right  →");color:ui.tile;onHit:Studio.chooseWinner(1)}
-                    Btn {visible:room.pk&&ui.v.slots.length===1;label:ui.t("确认胜出 ↵","Confirm ↵");solid:true;onHit:Studio.confirmWinner()}
-                }
+            model: room.single ? 2 : 0
+            Btn {
+                required property int index
+                visible: room.chrome
+                enabled: index ? ui.v.index+1 < ui.st.visible : ui.v.index > 0
+                x: index ? canvas.width-width-10 : 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: 38; height: 42; radius: 8
+                color: "#c71b1f25"; border.color: "#52ffffff"
+                icon: index ? "chevronright" : "chevronleft"
+                tip: room.hint(index ? "next" : "prev")
+                onHit: Studio.step(index ? 1 : -1)
             }
         }
     }
-    Loader {width:300;anchors.right:parent.right;height:parent.height;source:"Inspector.qml";active:ui.o.info}
-    Card {
-        visible:!room.hidden;anchors.right:parent.right;anchors.rightMargin:12;y:38;height:35;width:row.width+12;radius:18;color:"#ee121217"
-        Row {
-            id:row;anchors.centerIn:parent
-            Btn {visible:ui.gpu&&ui.o.hdr&&["Gain map","PQ","HLG"].includes(ui.cur.hdr);label:"HDR";height:30;tip:ui.t("在 HDR 屏幕预览原片","View original on an HDR display");onHit:Studio.openHdr()}
-            Btn {chip:true;color:ui.tile;label:room.zoomText();tip:ui.t("点击切换适合窗口与 1:1 实际像素","Click to toggle fit / 1:1 actual pixels")+"  "+ui.o.keys.zoom;px:12;height:30;onHit:room.zoom()}
-            Btn {icon:"search";tip:ui.l("palette")+"  "+ui.o.keys.palette;px:16;width:32;height:30;onHit:ui.pop("palette")}
-            Btn {icon:"arrowupload";height:30;width:32;tip:ui.l("export")+"  "+ui.o.keys.export;onHit:ui.pop("export")}
-            Btn {icon:"film";height:30;width:32;active:ui.o.strip;tip:ui.l("film")+"  "+ui.o.keys.film;onHit:ui.toggle("strip")}
-            Btn {icon:"panel";height:30;width:32;active:ui.o.info;tip:ui.l("info")+"  "+ui.o.keys.info;onHit:ui.toggle("info")}
-            Btn {icon:"more";height:30;width:32;tip:ui.t("更多：找回 RAW、预设、设置","More: Recover RAW, presets, settings");onHit:ui.pop("more")}
+
+    RoomFilmstrip {
+        id: film
+        y: bottom.y-height
+        width: canvas.width
+        visible: ui.o.strip && room.chrome && (!room.ringMode || ui.cur.stack > 1)
+        onComposeRequested: anchor => {
+            const p = anchor.mapToItem(room,0,-4)
+            liveMenu.popup(p.x,p.y)
         }
     }
-    // Live Photo 合成菜单：玻璃风浮层（替代系统原生 Menu）
+    Rectangle {
+        id: bottom
+        visible: room.chrome
+        anchors.bottom: parent.bottom
+        objectName: "detailActions"
+        x: Math.round((canvas.width-width)/2)
+        clip: true
+        anchors.bottomMargin: room.ringMode ? 16 : 0
+        width: room.ringMode ? Math.min(canvas.width-24, 918) : canvas.width
+        readonly property bool twoRows: rating.implicitWidth + tools.implicitWidth + 36 > width
+        height: twoRows ? 92 : 54
+        radius: room.ringMode ? 27 : 0
+        border.color: room.ringMode ? "#48ffffff" : "transparent"
+        color: room.ringMode ? "#ee22242a" : ui.panel
+        readonly property bool wide: width >= 970
+        readonly property bool compact: width < 890
+        Rectangle { visible: !room.ringMode; width: parent.width; height: 1; color: ui.line }
+        Row {
+            id: rating
+            x: bottom.twoRows ? (bottom.width-width)/2 : 12; y: 11; spacing: bottom.compact ? 2 : 5
+            Stars {
+                y: (32-size)/2
+                rating: ui.cur.stars || 0
+                size: bottom.compact ? 26 : 30
+            }
+            Divider {}
+            Btn {
+                icon: "checkmark"
+                label: ui.l("pick")+(bottom.wide && ui.o.hints && ui.o.keys.pick.length === 1 ? "   "+ui.o.keys.pick : "")
+                active: ui.cur.status === "pick"
+                tip: room.hint(active ? "clear" : "pick")
+                tone: ui.success
+                color: active ? "#17563f" : "transparent"
+                onHit: ui.run(active ? "clear" : "pick")
+            }
+            Btn {
+                icon: "dismiss"
+                label: ui.l("reject")+(bottom.wide && ui.o.hints && ui.o.keys.reject.length === 1 ? "   "+ui.o.keys.reject : "")
+                active: ui.cur.status === "reject"
+                tip: room.hint(active ? "clear" : "reject")
+                tone: ui.danger
+                color: active ? "#692f39" : "transparent"
+                onHit: ui.run(active ? "clear" : "reject")
+            }
+            Btn { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags") }
+            Btn {
+                label: ui.t("撤销","Undo")
+                tip: room.hint("undo")
+                enabled: ui.st.undo
+                px: 12
+                onHit: ui.run("undo")
+            }
+        }
+        Row {
+            id: tools
+            x: bottom.twoRows ? (bottom.width-width)/2 : bottom.width-width-12
+            y: bottom.twoRows ? 49 : 11; spacing: bottom.compact ? 2 : 5
+            Btn {
+                visible: !!ui.cur.live && room.single
+                icon: "play"
+                label: bottom.width < 1060 ? "" : ui.l("live")
+                tip: ui.l("live")
+                active: !!room.motion
+                onHit: { if (room.motion) room.motion = ""; else Studio.playMotion(room.mid) }
+            }
+            Btn { icon: "focus"; tip: room.hint("af"); active: ui.showAF; enabled: !room.videoFile; onHit: ui.run("af") }
+            Btn {
+                icon: "tune"
+                tip: ui.t("峰值对焦","Focus peaking")
+                active: ui.peaking
+                enabled: ui.gpu && !room.videoFile
+                onHit: ui.peaking = !ui.peaking
+            }
+            Btn {
+                icon: "grid"; tip: ui.t("构图参考线","Composition guides")
+                active: ui.guides; enabled: !room.videoFile
+                onHit: ui.guides = !ui.guides
+            }
+            Divider { visible: !room.pk || room.finalRound }
+            Btn { visible: !room.pk; enabled: !room.videoFile; icon: "rotate"; tip: room.hint("rotate"); onHit: ui.run("rotate") }
+            Btn { visible: !room.pk; enabled: !room.videoFile; icon: "filter"; tip: room.hint("filters"); onHit: ui.run("filters") }
+            Btn {
+                visible: !room.pk; enabled: !room.videoFile
+                icon: "exposure"
+                label: bottom.compact ? "" : ui.t("调整","Edit")
+                tip: room.hint("edit")
+                onHit: ui.run("edit")
+            }
+            Btn {
+                visible: !room.pk
+                icon: "compare"
+                enabled: !room.single || ui.st.visible > 1
+                tip: room.single ? room.hint("compare") : ui.t("退出对比","Exit comparison")+"   "+ui.o.keys.compare
+                label: !room.single ? ui.t("退出对比","Exit") : bottom.compact ? "" : ui.l("compare")
+                active: !room.single
+                onHit: ui.run("compare")
+            }
+            Btn {
+                visible: room.finalRound
+                label: ui.t("确认入选   Enter","Confirm pick   Enter")
+                solid: true
+                onHit: Studio.confirmWinner()
+            }
+        }
+    }
+    Loader {
+        id: inspector
+        objectName: "detailInspector"
+        clip: true
+        y: top.y+top.height
+        anchors.right: parent.right
+        width: room.narrow ? 264 : 300
+        height: parent.height-y
+        source: "Inspector.qml"
+        active: !room.ringMode && ui.o.info
+        visible: room.chrome
+    }
     GlassMenu {
-        id:liveMenu
-        menuWidth:252
-        items:[
+        id: liveMenu
+        menuWidth: 252
+        items: [
             {text:"Apple Live Photo · JPEG + MOV"},
             {text:"Android Motion Photo · JPEG"}
         ]
-        onTriggered:function(index){
-            if(index===0)Studio.compose(true)
-            else if(index===1)Studio.compose(false)
-        }
+        onTriggered: index => Studio.compose(index === 0)
     }
 }

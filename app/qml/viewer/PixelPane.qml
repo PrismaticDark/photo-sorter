@@ -31,6 +31,7 @@ Rectangle {
     property string rendered: ""
     property var points: []
     property int wheelMode: 0
+    property bool ignoreOpeningDoubleClick: false
     property bool doubleBack: false
     signal activated()
     signal back()
@@ -51,6 +52,10 @@ Rectangle {
     readonly property real offsetY: Math.round((dh <= height ? (height - dh) / 2 :
         Math.max(height - dh, Math.min(0, height / 2 - focusY * dh))) * dpr) / dpr
     readonly property bool detailed: !graded && !rendered && iw > 0 && ih > 0 && (nativePixels || zoom > 1.01) && photo.kind !== "video"
+    // Whether the next zoom gesture should restore fit is independent of the
+    // decoder. Graded and pre-rendered photos never request a detail tile.
+    readonly property bool zoomed: nativePixels || Math.abs(zoom - 1) > 0.001
+    readonly property bool pannable: photo.kind !== "video" && (dw > width + 0.5 || dh > height + 0.5)
     property var region: []
     property string error: ""
     property bool loading: false
@@ -214,7 +219,7 @@ Rectangle {
     MouseArea {
         anchors.fill: parent
         enabled: pane.interactive
-        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+        cursorShape: pane.pannable ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
         property real startX
         property real startY
         property real originX
@@ -226,26 +231,41 @@ Rectangle {
             originY = pane.height / 2 - pane.offsetY;
         }
         onPositionChanged: function(mouse) {
-            if (!pressed || !pane.dw || !pane.dh) return;
+            if (!pressed || !pane.pannable || !pane.dw || !pane.dh) return;
             pane.changeView(pane.zoom, pane.nativePixels,
                 Math.min(1, Math.max(0, (originX + startX - mouse.x) / pane.dw)),
                 Math.min(1, Math.max(0, (originY + startY - mouse.y) / pane.dh)));
         }
         onDoubleClicked: function(mouse) {
+            if (pane.ignoreOpeningDoubleClick) return
             if(pane.doubleBack){pane.back();return}
-            if (!pane.iw || pane.photo.kind === "video") return;
-            if (pane.detailed) pane.changeView(1, false, 0.5, 0.5);
-            else pane.changeView(1, true, (mouse.x - pane.offsetX) / pane.dw, (mouse.y - pane.offsetY) / pane.dh);
+            if (!pane.dw || !pane.dh || pane.photo.kind === "video") return;
+            if (pane.zoomed) pane.changeView(1, false, 0.5, 0.5);
+            else pane.changeView(1, true,
+                Math.min(1, Math.max(0, (mouse.x - pane.offsetX) / pane.dw)),
+                Math.min(1, Math.max(0, (mouse.y - pane.offsetY) / pane.dh)));
         }
         onWheel: function(wheel) {
-            if(pane.wheelMode===1){pane.turn(wheel.angleDelta.y>0?-1:1);return}
-            if(pane.wheelMode===2){pane.changeView(pane.zoom,pane.nativePixels,pane.focusX-wheel.angleDelta.x/pane.dw,pane.focusY-wheel.angleDelta.y/pane.dh);return}
-            if (!pane.iw || !pane.ih || pane.photo.kind === "video") return;
-            var factor = pane.ratio / pane.fitted * (wheel.angleDelta.y > 0 ? 1.18 : 1 / 1.18);
+            const dx = wheel.pixelDelta.x || wheel.angleDelta.x
+            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+            if (!dx && !dy) return
+            if (pane.wheelMode === 1) {
+                pane.turn((dy || dx) > 0 ? -1 : 1)
+                return
+            }
+            if (!pane.dw || !pane.dh || pane.photo.kind === "video") return
+            if (pane.wheelMode === 2) {
+                if (pane.pannable) pane.changeView(pane.zoom, pane.nativePixels,
+                    Math.min(1, Math.max(0, (pane.width / 2 - pane.offsetX - dx) / pane.dw)),
+                    Math.min(1, Math.max(0, (pane.height / 2 - pane.offsetY - dy) / pane.dh)))
+                return
+            }
+            if (!dy) return
+            var factor = pane.ratio / pane.fitted * (dy > 0 ? 1.18 : 1 / 1.18);
             factor = Math.max(0.25, Math.min(Math.max(8, 2 / pane.dpr / pane.fitted), factor));
             var x = (wheel.x - pane.offsetX) / pane.dw - (wheel.x - pane.width / 2) / (pane.iw * pane.fitted * factor);
             var y = (wheel.y - pane.offsetY) / pane.dh - (wheel.y - pane.height / 2) / (pane.ih * pane.fitted * factor);
-            pane.changeView(factor, false, x, y);
+            pane.changeView(factor, false, Math.min(1, Math.max(0,x)), Math.min(1, Math.max(0,y)));
             wheel.accepted = true;
         }
     }

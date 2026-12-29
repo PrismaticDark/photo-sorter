@@ -40,8 +40,12 @@ def check():
     s.tag(tag)
     s.rate("pick",0)
     s.process.refresh()
-    assert s.process.plan["favoriteCount"]==3, s.process.plan
-    assert all(e["mode"]=="copy" for e in s.process.plan["favorite"])
+    assert len(s.media.markedRows())==3
+    assert not s.process.plan["favorite"] and not s.process.plan["delete"]
+    s.rate("reject",0)
+    s.process.refresh()
+    assert s.process.plan["deleteCount"]==3 and not s.process.plan["favorite"]
+    s.undo(False)
     s.undo(False)
     assert not s.media.markedRows()
     s.undo(False)

@@ -123,10 +123,19 @@ def preview(path,q,settings,profiles,wall=False,hdr=False,hist_only=False):
     if hdr:
         original=hdr_preview(path,original)
     if wall:
-        original.thumbnail((360,260))
-        return {name:to_qimage(render(original,dict(settings,filter=name),profiles))
-                for name in LOOKS+[Path(p).stem for p in profiles] if name in LOOKS
-                or any(Path(f).stem==name and Path(f).is_file() for f in profiles)}
+        # Keep the preview batch near 32 MiB even for large LUT libraries.
+        edge = min(720, int((8_000_000 / (len(LOOKS) + len(profiles))) ** .5))
+        original.thumbnail((edge, edge))
+        previews = {name: to_qimage(render(original, dict(settings, filter=name), profiles))
+                    for name in LOOKS}
+        for path in profiles:
+            name = Path(path).stem
+            try:
+                previews[name] = to_qimage(render(original, dict(settings, filter=name), profiles))
+            except (OSError, ValueError, IndexError, OverflowError):
+                # A missing or damaged imported LUT must not disable the built-in looks.
+                continue
+        return previews
     im=render(original,settings,profiles) if settings else original
     image=to_qimage(im) if not hist_only and (settings or hdr) else None
     im.thumbnail((650,650))

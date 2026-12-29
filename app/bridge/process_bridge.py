@@ -94,6 +94,8 @@ class ProcessBridge(QObject):
 
     def __init__(self, media_model: Any, config: Any, parent: QObject | None = None) -> None:
         super().__init__(parent)
+        self.deletion_only = False
+        self.categories_only = False
         self._media_model = media_model
         self._config = config
 
@@ -522,7 +524,9 @@ class ProcessBridge(QObject):
                 continue
             seen_paths.add(norm_p)
             mark = str(data.get("markState") or "")
-            if mark != "delete" and not is_fav(mark):
+            if self.categories_only and mark == "delete":
+                continue
+            if mark != "delete" and (self.deletion_only or mark == "fav:studio" or not is_fav(mark)):
                 continue
             name = str(data.get("name") or os.path.basename(path))
             kind = str(data.get("kind") or "image")

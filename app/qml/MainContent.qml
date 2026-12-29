@@ -635,6 +635,8 @@ Item {
         Tokens.qualityScale = App ? App.qualityScale : Tokens.qualityScale;
         Tokens.systemDark = App ? App.systemDark : Tokens.systemDark;
         if (settingsBridge) {
+            Tokens.lightTone = Qt.binding(() => settingsBridge.lightTone)
+            Tokens.darkTone = Qt.binding(() => settingsBridge.darkTone)
             Tokens.appearanceMode = settingsBridge.appearanceMode;
         }
         applyScreen();
