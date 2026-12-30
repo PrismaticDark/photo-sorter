@@ -248,7 +248,7 @@ def main() -> int:
     def click_button(label):
         for obj in visual_items(window.contentItem()):
             if (obj.property("visible") and str(obj.property("text")).startswith(label)
-                    and "GlassButton" in obj.metaObject().className()):
+                    and any(t in obj.metaObject().className() for t in ("GlassButton", "LiquidAction"))):
                 pos = obj.mapToScene(QPoint(int(obj.width()/2), int(obj.height()/2)))
                 QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pos.toPoint())
                 pump(80)

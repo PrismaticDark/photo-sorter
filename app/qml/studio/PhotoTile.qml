@@ -17,7 +17,10 @@ Item {
     readonly property bool chosen:!!photo.selected
     readonly property bool focused:ui.st.focus===modelData
     readonly property bool over:pointer.hovered
-    readonly property string recipe:JSON.stringify(photo.edits||{})
+    // Quarter turns can reuse the current texture without decoding the file again.
+    readonly property bool simple: Object.keys(photo.edits || {}).every(k => k === "rotation")
+    readonly property int turns: photo.edits?.rotation || 0
+    readonly property string recipe: simple ? "{}" : JSON.stringify(photo.edits || {})
     signal contextRequested(real px,real py)
     onRecipeChanged:if(recipe!=="{}")editTimer.restart()
     onModelDataChanged:if(recipe!=="{}")editTimer.restart()
@@ -48,7 +51,14 @@ Item {
         RoundedImage {
             width:parent.width;height:parent.height-y;y:tile.stack?5:0;radius:9
             Thumb {
-                id:pic;visible:!tile.photo.developed;anchors.fill:parent;mid:tile.modelData
+                id:pic
+                objectName:"gridThumb"
+                visible:!tile.photo.developed
+                anchors.centerIn:parent
+                mid:tile.modelData
+                rotation:tile.turns*90
+                width:tile.turns%2?parent.height:parent.width
+                height:tile.turns%2?parent.width:parent.height
                 clip:true;fillMode:ui.o.square?Image.PreserveAspectCrop:Image.PreserveAspectFit
             }
             Image {

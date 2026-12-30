@@ -164,9 +164,47 @@ class ProcessCheck(unittest.TestCase):
             self.bridge.cancel()
             self.finish("cancelled")
         self.assertTrue(bad.exists())
-        self.assertFalse((self.root / "saved" / bad.name).exists())
+        self.assertEqual((self.root / "saved" / bad.name).read_bytes(), b"bad")
         self.assertEqual([r["markState"] for r in self.model.rows], ["fav:move", ""])
         self.trash.assert_not_called()
+
+    def test_source_changed_after_copy(self):
+        src = self.add("fav:copy")
+        job = pipeline.Job(str(src), "copy", str(self.root / "saved"))
+        result = pipeline.run_copy_stage([job]).results
+        src.write_bytes(b"edited")
+        self.assertEqual(pipeline.run_verify_stage(result).failed, 1)
+        self.assertEqual(Path(result[0].dest).read_bytes(), b"old")
+        self.assertEqual(src.read_bytes(), b"edited")
+
+    def test_destination_claimed_at_commit(self):
+        src = self.add("fav:copy")
+        folder = self.root / "saved"
+        op = "rename" if os.name == "nt" else "link"
+        commit = getattr(os, op)
+        def race(part, dest):
+            if Path(dest) == folder / src.name:
+                Path(dest).write_bytes(b"other")
+            return commit(part, dest)
+        with patch.object(os, op, race):
+            result = pipeline.run_copy_stage([pipeline.Job(str(src), "copy", str(folder))])
+        self.assertEqual(result.failed, 0)
+        self.assertEqual((folder / src.name).read_bytes(), b"other")
+        self.assertEqual(Path(result.results[0].dest).read_bytes(), b"old")
+        self.assertFalse(list(folder.glob("*.part")))
+
+    def test_nanosecond_stamp_overrides_rounded_seconds(self):
+        path = self.add()
+        ns = 1700000000000000600
+        os.utime(path, ns=(ns, ns))
+        st = path.stat()
+        self.model.physical = True
+        self.model._items = self.model.rows
+        self.model.rows[0].update(mtime=st.st_mtime_ns / 1e9,
+            _stamp=[st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino])
+        self.start()
+        self.bridge.cancel()
+        self.finish("cancelled")
 
     def test_cancel_is_terminal_until_refresh(self):
         self.add()

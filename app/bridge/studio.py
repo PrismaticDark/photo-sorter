@@ -287,7 +287,10 @@ class Studio(QObject):
             owner = next(k for k, v in self.keys.items() if v == key)
             self.notice.emit(f"{key} · " + owner + " 已占用 / Already assigned")
             return
-        if (key in ("Esc", "Return", "Enter", "Up", "Down", "Home", "End", "PgUp", "PgDown")
+        # ↑↓ Home End PgUp PgDn 在网格模式下由 eventFilter 优先交给网格导航，
+        # 绑定到看图动作不会抢走网格移动，因此允许绑定。Esc/Enter 负责关弹层与确认、
+        # ←→ 负责翻图（仅 prev/next 可绑），仍然保留。
+        if (key in ("Esc", "Return", "Enter")
                 or key in ("Left","Right") and self.capture not in ("prev","next")):
             self.notice.emit("保留按键 / Reserved")
             return
@@ -328,6 +331,13 @@ class Studio(QObject):
             return False
         if focus and focus.property("keyboardButton") and key in ("Space", "Return", "Enter"):
             return False
+        # 网格导航优先于绑定动作：网格模式下方向键（含 Shift 扩选）永远归网格导航，
+        # 即使它同时被绑定到看图动作（如 ↑=入选、↓=排除），也不会抢走网格移动。
+        if self._mode == "grid":
+            plain = key.removeprefix("Shift+")
+            if plain in ("Left", "Right", "Up", "Down", "Home", "End", "PgUp", "PgDown"):
+                self.command.emit("grid:" + key)
+                return True
         action = next((name for name, value in self.keys.items() if key == value), "")
         if self._mode == "single" and not action and key not in ("Space","Return","Enter"):
             aliases = {"prev":"prev","next":"next","mark_delete":"reject","mark_pending":"pending","undo":"undo","back":"back"}
@@ -339,11 +349,6 @@ class Studio(QObject):
                         return True
                     action = aliases.get(name, "")
                     break
-        if self._mode == "grid" and not action:
-            plain = key.removeprefix("Shift+")
-            if plain in ("Left", "Right", "Up", "Down", "Home", "End", "PgUp", "PgDown"):
-                self.command.emit("grid:" + key)
-                return True
         action = action or {"Esc":"back", "Return":"enter", "Enter":"enter",
                             "Left":"prev", "Right":"next", "Space":"space", "Del":"reject", "Delete":"reject"}.get(key)
         if self._mode == "pk" and key in ("Left", "Right"):
@@ -1670,11 +1675,19 @@ class Studio(QObject):
     def setLook(self,name):
         self.update(self.targets(),lambda m,r:(m,dict(r,edits=dict(r.get("edits",{}),filter=name))))
 
+    @Slot("QVariantMap", result="QVariantMap")
+    def rotatedEdits(self, edits):
+        result = dict(edits, rotation=(edits.get("rotation", 0) + 1) % 4)
+        if "crop" in edits:
+            # Crop coordinates refer to the already rotated frame.
+            left, top, right, bottom = edits["crop"]
+            result["crop"] = [round(1-bottom, 12), left, round(1-top, 12), right]
+        return result
+
     @Slot()
     def rotate(self):
         def change(m,r):
-            ed=r.get("edits",{})
-            return m,dict(r,edits=dict(ed,rotation=(ed.get("rotation",0)+1)%4))
+            return m,dict(r,edits=self.rotatedEdits(r.get("edits",{})))
         self.update(self.targets(),change)
 
     @Slot()

@@ -27,6 +27,8 @@ Item {
     property var bridge: null
     property bool active: false
     // Zero retains the classic viewer's unrestricted fit.
+    property string turns: "00000"
+    onTurnsChanged: if (active) Qt.callLater(reconcile)
     property real pixelDensityLimit: 0
     onPixelDensityLimitChanged: if (active) Qt.callLater(reconcile)
 
@@ -229,10 +231,13 @@ Item {
         var stepArr = [1, 1, 1, 1, 1];
         for (var k = 0; k < ring.slotCount; ++k) {
             var a = Number(ring.slotAspect[k]) || 1.3333334;
+            const swapped = Number(turns[k]) % 2
+            const originalWidth = swapped ? originalWidths[k] / a : originalWidths[k]
+            if (swapped) a = 1 / a
             var r = ring._fitDims(a, 0.80, 0.84);
             var rd = ring._fitDims(a, 0.94, 0.90);
             if (pixelDensityLimit > 0 && originalWidths[k] > 0) {
-                const limit = originalWidths[k] / pixelDensityLimit
+                const limit = originalWidth / pixelDensityLimit
                 if (r[0] > limit) r = [limit, limit / a]
                 if (rd[0] > limit) rd = [limit, limit / a]
             }
@@ -605,7 +610,8 @@ Item {
                 continue;
             // 已有预览图时推迟高清替换，空槽和首帧立即补上。
             var slot = cardRepeater.itemAt(k);
-            if (moving && slot && (Math.abs(slot.d) >= 1.7
+            if (moving && slot && !(ring._rapidNav && id === ring.currentIndex)
+                    && (Math.abs(slot.d) >= 1.7
                     || (!ring._rapidNav && slot.hasPreview))) {
                 deferred = true;
                 continue;
@@ -768,6 +774,11 @@ Item {
             ring.startMarkSlide(Number(index), String(state), true);
         }
         function onImageChanged(mediaId, version) {
+            // 连翻可能只持续一两帧，目标图不等下一次定时器。
+            if (ring.active && ring._rapidNav && ring.targetPos !== ring.centerPos) {
+                ring.refreshUrls()
+                return
+            }
             // 同一帧的解码通知合并处理，下一张首帧无需等到动画结束。
             if (!urlThrottleTimer.running)
                 urlThrottleTimer.start();
@@ -948,10 +959,12 @@ Item {
                     else if (status !== Image.Loading)
                         readyKey = "";
                 }
-                width: card.width
-                height: card.height
-                x: card.centerActive ? ring.panX : 0
-                y: card.centerActive ? ring.panY : 0
+                readonly property int quarterTurns: Number(ring.turns[card.index]) || 0
+                rotation: quarterTurns * 90
+                width: quarterTurns % 2 ? card.height : card.width
+                height: quarterTurns % 2 ? card.width : card.height
+                x: (card.width - width) / 2 + (card.centerActive ? ring.panX : 0)
+                y: (card.height - height) / 2 + (card.centerActive ? ring.panY : 0)
                 scale: card.centerActive ? ring.zoomScale : 1.0
                 transformOrigin: Item.Center
                 source: card.valid ? card.url : ""

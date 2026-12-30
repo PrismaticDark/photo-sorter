@@ -2,8 +2,8 @@
 
 严格分阶段、可核查、失败可回滚：
 
-    阶段一 run_copy_stage    —— 复制（绝不移动），写 .part 临时文件再原子替换
-    阶段二 run_verify_stage  —— 全量校验（不再抽样），只删除可确认损坏的目标文件
+    阶段一 run_copy_stage    —— 复制（绝不移动），写 .part 后无覆盖提交
+    阶段二 run_verify_stage  —— 全量校验，失败时保留双方文件
     阶段三 run_delete_stage  —— 删除（回收站优先；删除前复核源文件未被改动）
 
 复制与删除分属不同函数，调用方在 verify 通过后才允许调用删除阶段，
@@ -299,6 +299,46 @@ def _next_free_dest(dest: str) -> str:
 # ---------------------------------------------------------------- 阶段一：复制
 
 
+def publish_file(src, dest):
+    """Publish a complete file on the same volume without replacing a competitor."""
+    if os.name == "nt":
+        os.rename(src, dest)
+    else:
+        os.link(src, dest, follow_symlinks=False)
+        os.unlink(src)
+
+
+def move_unique(src: str, dest: str, expected: list[int]) -> str:
+    """Move the reviewed file only. Never overwrite a concurrent arrival."""
+    candidate = dest
+    while True:
+        before = os.stat(src, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode) or expected != [
+                before.st_size, before.st_mtime_ns, before.st_dev, before.st_ino]:
+            raise OSError("源文件已变化，请刷新后重新核对")
+        try:
+            publish_file(src, candidate)
+            return candidate
+        except FileExistsError:
+            other = _next_free_dest(dest)
+            if other == candidate:
+                raise
+            candidate = other
+        except OSError as exc:
+            if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+                raise
+            # Cross-volume moves require a verified copy before removing the source.
+            actual, _ = _copy_one_with_progress(src, candidate, None, "copy", 0, 1,
+                                                 0, before.st_size, None)
+            copied = os.stat(actual)
+            if (_fingerprint(src) != _fingerprint(actual)
+                    or not _unchanged(copied, os.stat(actual))
+                    or not _unchanged(before, os.stat(src, follow_symlinks=False))):
+                raise OSError("跨盘复制校验失败，已保留两份文件")
+            os.unlink(src)
+            return actual
+
+
 def _copy_one_with_progress(
     src: str,
     dest: str,
@@ -321,8 +361,10 @@ def _copy_one_with_progress(
         f"{uuid.uuid4().hex[:8]}.part"
     )
     part_path = Path(dest).with_name(part_name)
+    created = False
     try:
-        with open(src, "rb") as fsrc, open(part_path, "wb") as fdst:
+        with open(src, "rb") as fsrc, open(part_path, "xb") as fdst:
+            created = True
             copied = 0
             while True:
                 if _cancelled(cancel):
@@ -338,12 +380,23 @@ def _copy_one_with_progress(
                         bytes_done + copied, bytes_total,
                     )
         shutil.copystat(src, part_path)
-        final_dest = _next_free_dest(dest) if os.path.exists(dest) else dest
-        os.replace(part_path, final_dest)
+        final_dest = dest
+        while True:
+            if _cancelled(cancel):
+                raise _Cancelled()
+            try:
+                publish_file(part_path, final_dest)
+            except FileExistsError:
+                candidate = _next_free_dest(dest)
+                if candidate == final_dest:
+                    raise
+                final_dest = candidate
+                continue
+            break
         return final_dest, copied
     except BaseException:
         try:
-            if part_path.exists():
+            if created and part_path.exists():
                 os.remove(part_path)
         except OSError:
             pass
@@ -501,9 +554,6 @@ def run_verify_stage(
             break
         error = ""
         ok = True
-        # 只有「源文件完好可读、且确认目标内容不一致」时才允许删除目标文件；
-        # 源文件缺失/读不了时目标可能是唯一幸存副本，必须保留。
-        drop_dest = False
         src_path = item.src
         dest_path = item.dest
         try:
@@ -531,11 +581,9 @@ def run_verify_stage(
                         else:
                             if src_size != dst_size:
                                 ok = False
-                                drop_dest = True
                                 error = "校验失败：源文件与复制文件不一致（大小不同）"
                             elif src_fp != dst_fp:
                                 ok = False
-                                drop_dest = True
                                 error = "校验失败：源文件与复制文件不一致"
         except _Cancelled:
             report.cancelled = True
@@ -545,13 +593,7 @@ def run_verify_stage(
             error = f"校验失败：{exc}"
 
         if not ok:
-            # 仅当确认目标不可信且源文件完好时才删目标，避免删掉唯一副本
-            if drop_dest:
-                try:
-                    if item.dest and os.path.exists(item.dest):
-                        os.remove(item.dest)
-                except OSError:
-                    pass
+            # 任一端都可能已被替换，不能通过路径判断哪份可丢弃。
             report.results.append(ItemResult(
                 src=item.src, action=item.action, ok=False, stage="verify",
                 dest=item.dest, error=error, bytes=item.bytes,

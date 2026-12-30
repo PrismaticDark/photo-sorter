@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
+from app.core.pipeline import move_unique
 import threading
 import time
 from pathlib import Path
@@ -47,6 +47,7 @@ from app.core.ai_client import (
     friendly_error_hint,
     is_fatal_config_error,
 )
+from app.core.media import RAW_EXTS
 from app.core.photo_analysis import (
     cluster_bursts,
     detect_closed_eyes,
@@ -99,6 +100,22 @@ VLM_MAX_CONCURRENCY = 12
 DEFAULT_MODEL = "gpt-4o-mini"
 #: 排序：优（蓝）-> 中（绿）-> 差（红）
 _LEVEL_ORDER = {"blue": 0, "green": 1, "red": 2}
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+        return [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _current(item):
+    if not item:
+        return False
+    stamp = _stamp(item.get("path", ""))
+    return bool(stamp and stamp == item.get("stamp") and
+                stamp[:2] == [item.get("size"), item.get("mtime")])
 
 
 def _key_for(path: str) -> str:
@@ -445,6 +462,7 @@ class AiBridge(QObject):
         self._preparing = False
         self._testing = False
         self._batch_paths: set[str] = set()
+        self._batch_stamps = {}
         #: 本轮里 VLM 调用失败的路径（汇总时不能把它们的旧结论算成「成功」）
         self._failed_paths: set[str] = set()
         #: 本轮云端复审开始时拍下的配置快照（审片过程中改设置不影响本批）
@@ -461,6 +479,7 @@ class AiBridge(QObject):
         self._similar_flatten: bool = False
         #: 上一次预处理得到的相近照片组（给 QML 展示 / 归档用）
         self._similar_groups: list[dict] = []
+        self._archive_stamps = None
         #: 分批落地的本地结论（避免一次事件循环里全部蹦出来）
         self._pending_verdicts: list[dict] = []
         self._pending_candidates: list[dict] = []
@@ -514,6 +533,8 @@ class AiBridge(QObject):
 
         self._load_configs()
         self._load_results()
+        if hasattr(self._media_model, "modelReset"):
+            self._media_model.modelReset.connect(self._invalidate_result_maps)
 
     # ---------------------------------------------------------------- 工具
     def cancel_event(self) -> threading.Event:
@@ -964,7 +985,12 @@ class AiBridge(QObject):
             if not isinstance(item, dict):
                 continue
             path = str(item.get("path", ""))
-            if not path or not os.path.exists(path):
+            stamp = _stamp(path)
+            if not stamp or not isinstance(item.get("level"), str):
+                continue
+            if stamp[:2] != [item.get("size"), item.get("mtime")]:
+                continue
+            if stamp != item.get("stamp", stamp):
                 continue
             if item.get("level") not in LEVELS and item.get("level") != "":
                 continue
@@ -972,8 +998,7 @@ class AiBridge(QObject):
                 "path": path,
                 "level": str(item.get("level", "")),
                 "reason": str(item.get("reason", "")),
-                "mtime": int(item.get("mtime", 0) or 0),
-                "size": int(item.get("size", 0) or 0),
+                "stamp": stamp, "mtime": stamp[1], "size": stamp[0],
             }
             if item.get("score") is not None:
                 try:
@@ -982,19 +1007,12 @@ class AiBridge(QObject):
                     pass
             if item.get("stage"):
                 entry["stage"] = str(item.get("stage"))
+            for field in ("model", "prompt_sig"):
+                if isinstance(item.get(field), str):
+                    entry[field] = item[field]
             if item.get("pair_raw"):
                 entry["pair_raw"] = str(item.get("pair_raw"))
-            # 核对文件当前 mtime / 大小：文件改过之后旧结论必须作废，
-            # 否则会把过期结论显示出来、甚至按旧红标去清理新文件。
-            try:
-                st = os.stat(path)
-                cur_mtime, cur_size = int(st.st_mtime_ns), int(st.st_size)
-            except OSError:
-                continue
-            if entry["mtime"] and (entry["mtime"] != cur_mtime
-                                   or entry["size"] != cur_size):
-                continue
-            entry["mtime"], entry["size"] = cur_mtime, cur_size
+                entry["pair_stamp"] = item.get("pair_stamp")
             now[_key_for(path)] = entry
         self._results = now
         self._invalidate_result_maps()
@@ -1040,6 +1058,8 @@ class AiBridge(QObject):
             return cached
         out: dict[str, str] = {}
         for k, item in self._results.items():
+            if not _current(item):
+                continue
             level = str(item.get("level", ""))
             if level in LEVELS:
                 p = str(item.get("path") or k)
@@ -1054,6 +1074,8 @@ class AiBridge(QObject):
             return cached
         out: dict[str, str] = {}
         for k, item in self._results.items():
+            if not _current(item):
+                continue
             if str(item.get("level", "")) in LEVELS:
                 p = str(item.get("path") or k)
                 out[_norm_lookup_key(p)] = str(item.get("reason", ""))
@@ -1068,7 +1090,7 @@ class AiBridge(QObject):
     def aiLevelOf(self, path: str) -> str:  # noqa: N802
         """单张查询 AI 等级（QML 逐格调用；比取整张 results 表快两个数量级）。"""
         try:
-            return self._get_results_map().get(_norm_lookup_key(str(path or "")), "")
+            return self.resultForPath(path).get("level", "")
         except Exception:
             return ""
 
@@ -1076,7 +1098,7 @@ class AiBridge(QObject):
     def aiReasonOf(self, path: str) -> str:  # noqa: N802
         """单张查询 AI 判断理由。"""
         try:
-            return self._get_reasons_map().get(_norm_lookup_key(str(path or "")), "")
+            return self.resultForPath(path).get("reason", "")
         except Exception:
             return ""
 
@@ -1095,6 +1117,8 @@ class AiBridge(QObject):
     def _get_filtered(self) -> list:
         rows: list[dict] = []
         for item in self._results.values():
+            if not _current(item):
+                continue
             level = str(item.get("level", ""))
             if self._filter != "all" and level != self._filter:
                 continue
@@ -1187,15 +1211,7 @@ class AiBridge(QObject):
     @Slot(str, result="QVariantMap")
     def resultForPath(self, path: str) -> dict:  # noqa: N802
         item = self._results.get(_key_for(str(path)))
-        if not item:
-            # 兜底按标准化路径查表（兼容文件修改或斜杠差异）
-            target = _norm_lookup_key(path)
-            if target:
-                for v in self._results.values():
-                    if _norm_lookup_key(str(v.get("path", ""))) == target:
-                        item = v
-                        break
-        if not item:
+        if not _current(item):
             return {}
         return {
             "level": str(item.get("level", "")),
@@ -1219,6 +1235,8 @@ class AiBridge(QObject):
                 p = _norm_lookup_key(str(item.get("path", "")))
                 if not p.startswith(prefix) or "/" in p[len(prefix):]:
                     continue
+            if not _current(item):
+                continue
             level = str(item.get("level", ""))
             if level in ("blue", "green", "red"):
                 counts[level] += 1
@@ -1339,6 +1357,7 @@ class AiBridge(QObject):
         self._run_cfg = run_cfg
         # 整批所有路径：包括命中缓存没重算的，汇总统计只认这一批
         self._batch_paths = {os.path.normcase(os.path.abspath(p)) for p in clean}
+        self._batch_stamps = {os.path.normcase(os.path.abspath(p)): _stamp(p) for p in clean}
         self._failed_paths = set()
         with self._lock:
             self._queue = []
@@ -1524,7 +1543,7 @@ class AiBridge(QObject):
         with self._lock:
             for it in items:
                 old = self._results.get(_key_for(it["path"]))
-                if old and old.get("level") in LEVELS:
+                if _current(old) and old.get("level") in LEVELS:
                     hit = True
                     if cloud:
                         hit = (str(old.get("stage", "")) == "vlm"
@@ -1691,6 +1710,12 @@ class AiBridge(QObject):
             return
         self._preparing = False
         self._similar_groups = list(similar or [])
+        self._archive_stamps = dict(self._batch_stamps)
+        for group in self._similar_groups:
+            for path in group["paths"]:
+                twin = raw_twin_of(path)
+                if twin:
+                    self._archive_stamps.setdefault(os.path.normcase(os.path.abspath(twin)), _stamp(twin))
         self.similarGroupsChanged.emit()
         # 注意：不要清空 _batch_paths —— startReview 已经放进了整批所有路径
         # （含命中原缓存跳过的），汇总统计必须只看这一批，也不能漏掉缓存项。
@@ -1801,12 +1826,19 @@ class AiBridge(QObject):
                       pair_raw: str = "", model: str = "",
                       prompt_sig: str = "") -> None:
         key = _key_for(path)
-        try:
-            st = os.stat(path)
-            mtime, size = int(st.st_mtime_ns), int(st.st_size)
-        except OSError:
-            mtime, size = 0, 0
+        stamp = _stamp(path)
+        if not stamp:
+            return
+        if self._running:
+            norm = os.path.normcase(os.path.abspath(path))
+            if self._batch_stamps.get(norm) != stamp:
+                self._failed_paths.add(norm)
+                self._failed_count += 1
+                self._last_error = "审片期间文件已变化，请重新审片"
+                return
+        size, mtime = stamp[:2]
         item = {
+            "stamp": stamp,
             "path": path, "level": level, "reason": reason,
             "mtime": mtime, "size": size,
         }
@@ -1820,11 +1852,13 @@ class AiBridge(QObject):
             item["prompt_sig"] = str(prompt_sig)
         if pair_raw:
             item["pair_raw"] = str(pair_raw)
-        elif not pair_raw:
+        elif self._running:
             # 配对 RAW 在预处理阶段已记录；VLM 终审时补上，保持与本地定级一致
             known = self._pair_raw.get(os.path.normcase(os.path.abspath(str(path))), "")
             if known:
                 item["pair_raw"] = str(known)
+        if item.get("pair_raw"):
+            item["pair_stamp"] = _stamp(item["pair_raw"])
         with self._lock:
             # 同一路径之前审过（文件被改过后 key 会变）的旧结论必须清掉，
             # 否则新旧结论并存，清理时可能按旧红标删掉最新判为蓝标的文件。
@@ -2131,8 +2165,9 @@ class AiBridge(QObject):
 
                 buf = io.BytesIO()
                 Image.new("RGB", (32, 32), (120, 160, 200)).save(buf, "JPEG")
-                tmp = Path(tempfile.gettempdir()) / f"_ai_test_{os.getpid()}.jpg"
-                tmp.write_bytes(buf.getvalue())
+                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as handle:
+                    tmp = Path(handle.name)
+                    handle.write(buf.getvalue())
                 analyze_image(snap, tmp, max_edge=64, timeout=25.0, retries=0)
                 self._testDone.emit(True, f"连接测试通过（视觉通道可用）：{snap.model}" + list_note)
             except Exception as exc2:  # noqa: BLE001
@@ -2198,13 +2233,7 @@ class AiBridge(QObject):
                 continue
             path = str(data.get("path", ""))
             item = self._results.get(_key_for(path))
-            if not item:
-                norm_p = _norm_lookup_key(path)
-                for k, cand in self._results.items():
-                    if _norm_lookup_key(str(cand.get("path") or k)) == norm_p:
-                        item = cand
-                        break
-            if not item:
+            if not _current(item):
                 continue
             if str(item.get("level", "")) not in wanted:
                 continue
@@ -2259,7 +2288,12 @@ class AiBridge(QObject):
         if not isinstance(data, dict):
             return {"operations": []}
         ops = data.get("operations")
-        return {"operations": ops if isinstance(ops, list) else []}
+        if not isinstance(ops, list):
+            return {"operations": []}
+        return {"history": data["history"] if isinstance(data.get("history"), list) else [],
+                "operations": [op for op in ops if isinstance(op, dict)
+                and isinstance(op.get("moves"), list)
+                and all(isinstance(m, dict) for m in op["moves"])]}
 
     def _save_reject_log(self, data: dict) -> bool:
         try:
@@ -2326,49 +2360,46 @@ class AiBridge(QObject):
         scope = self._current_scope_paths()
         with self._lock:
             items = list(self._results.values())
-        targets: list[str] = []
+        targets = {}
         seen: set[str] = set()
         for item in items:
-            if str(item.get("level", "")) not in wanted:
+            if not _current(item) or str(item.get("level", "")) not in wanted:
                 continue
             main_path = str(item.get("path", ""))
-            if scope is not None and os.path.normcase(
-                    os.path.abspath(main_path)) not in scope:
-                # 不属于当前列表：跳过，避免跨目录搬文件
+            if not scope or os.path.normcase(os.path.abspath(main_path)) not in scope:
                 continue
-            paths = [main_path]
-            pair = str(item.get("pair_raw", "") or "")
-            if pair:
-                paths.append(pair)
-            for path in paths:
-                if not path or not os.path.isfile(path):
-                    continue
+            paths = [(main_path, item["stamp"])]
+            pair = str(item.get("pair_raw") or "")
+            if (pair and Path(pair).suffix.lower() in RAW_EXTS
+                    and os.path.normcase(os.path.splitext(pair)[0]) ==
+                        os.path.normcase(os.path.splitext(main_path)[0])):
+                paths.append((pair, item.get("pair_stamp")))
+            for path, stamp in paths:
                 key = os.path.normcase(os.path.abspath(path))
-                if key in seen:
+                if key not in scope or key in seen:
+                    continue
+                if not stamp or not os.path.isfile(path) or _stamp(path) != stamp:
                     continue
                 seen.add(key)
-                targets.append(path)
+                targets[path] = stamp
 
         moves: list[dict] = []
         recycled = 0
         ok = 0
-        for src in targets:
+        failures = []
+        for src, stamp in targets.items():
             try:
                 snapshot = ""
                 try:
                     for entry in items:
                         if os.path.normcase(os.path.abspath(str(entry.get("path", "")))) == \
                                 os.path.normcase(os.path.abspath(src)):
-                            snapshot = {
-                                "level": str(entry.get("level", "")),
-                                "reason": str(entry.get("reason", "")),
-                                "score": entry.get("score"),
-                                "stage": str(entry.get("stage", "vlm")),
-                                "pair_raw": str(entry.get("pair_raw", "")),
-                            }
+                            snapshot = dict(entry) if _current(entry) else ""
                             break
                 except Exception:
                     snapshot = ""
+                if _stamp(src) != stamp:
+                    raise OSError("文件已变化，已跳过")
                 if prefer_recycle_bin:
                     try:
                         from send2trash import send2trash
@@ -2389,13 +2420,14 @@ class AiBridge(QObject):
                     stem, ext = os.path.splitext(name)
                     dst = os.path.join(root, "%s (%d)%s" % (stem, n, ext))
                     n += 1
-                shutil.move(src, dst)
+                if _stamp(src) != stamp:
+                    raise OSError("文件已变化，已跳过")
+                dst = move_unique(src, dst, stamp)
                 ok += 1
                 moves.append({"src": src, "dst": dst, "recycle": False,
-                              "result": snapshot})
+                              "stamp": _stamp(dst), "result": snapshot})
             except Exception as exc:  # noqa: BLE001
-                self._set_message("移动失败：%s（%s）"
-                                  % (os.path.basename(src), exc))
+                failures.append("%s（%s）" % (os.path.basename(src), exc))
         if ok:
             log = self._load_reject_log()
             log.setdefault("operations", []).append({
@@ -2412,13 +2444,15 @@ class AiBridge(QObject):
             if not saved:
                 # 文件已经动了，但撤销信息没落盘：必须如实告知，不能报“成功”
                 msg += "；但撤销日志写入失败，本次操作无法撤回"
-            self._set_message(msg)
             self._prune_missing_results()
             self.rejectLogChanged.emit()
             self.filesChanged.emit()
         else:
-            self._set_message("没有可移动的已审文件")
-        return {"ok": ok, "recycled": recycled, "message": self._message}
+            msg = "没有可移动的已审文件" if not failures else "未移动文件"
+        if failures:
+            msg += "；移动失败 %d 个：%s" % (len(failures), failures[0])
+        self._set_message(msg)
+        return {"ok": ok, "failed": len(failures), "recycled": recycled, "message": self._message}
 
     @Slot(result="QVariantMap")
     def undoReject(self) -> dict:  # noqa: N802
@@ -2435,13 +2469,17 @@ class AiBridge(QObject):
         restored = 0
         failed = 0
         unrestored: list[dict] = []
+        unverified = 0
+        recovered = {}
+        verdicts = []
         for move in moves:
             if move.get("recycle"):
                 # 回收站里的文件无法程序化撤回，但也没有必要当成失败
                 continue
             src = str(move.get("src", ""))
             dst = str(move.get("dst", ""))
-            if not dst or not os.path.exists(dst):
+            if not dst or not move.get("stamp") or _stamp(dst) != move["stamp"]:
+                unverified += 1
                 failed += 1
                 unrestored.append(move)
                 continue
@@ -2453,21 +2491,29 @@ class AiBridge(QObject):
                     stem, ext = os.path.splitext(src)
                     target = "%s (%d)%s" % (stem, n, ext)
                     n += 1
-                shutil.move(dst, target)
+                target = move_unique(dst, target, move["stamp"])
                 restored += 1
-                # 文件回来了，AI 结论也一起恢复（否则这张图在列表里没有等级）
-                snapshot = move.get("result")
-                if isinstance(snapshot, dict) and snapshot.get("level") in LEVELS:
-                    self._store_result(
-                        target, str(snapshot.get("level")),
-                        str(snapshot.get("reason", "")),
-                        score=snapshot.get("score"),
-                        stage=str(snapshot.get("stage", "vlm") or "vlm"),
-                        pair_raw=str(snapshot.get("pair_raw", "") or ""),
-                    )
+                recovered[os.path.normcase(src)] = (target, _stamp(target))
+                verdicts.append((target, move.get("result")))
             except Exception:
                 failed += 1
                 unrestored.append(move)
+
+        # Rebuild pairs after both moves, using the actual conflict-free destinations.
+        for target, snapshot in verdicts:
+            if not isinstance(snapshot, dict) or str(snapshot.get("level")) not in LEVELS:
+                continue
+            pair = str(snapshot.get("pair_raw") or "")
+            if pair:
+                pair, expected = recovered.get(os.path.normcase(pair), (pair, snapshot.get("pair_stamp")))
+                if not expected or _stamp(pair) != expected:
+                    pair = ""
+            score = snapshot.get("score")
+            self._store_result(target, snapshot["level"], str(snapshot.get("reason", "")),
+                               score=score if isinstance(score, (int, float)) else None,
+                               stage=str(snapshot.get("stage") or "vlm"), pair_raw=pair,
+                               model=str(snapshot.get("model") or ""),
+                               prompt_sig=str(snapshot.get("prompt_sig") or ""))
 
         if unrestored:
             # 还有没撤回来的：保留这条记录（只留未完成的条目），不能标 undone
@@ -2475,6 +2521,8 @@ class AiBridge(QObject):
             saved = self._save_reject_log(log)
             msg = "已撤回 %d 个文件，另有 %d 个未能撤回（记录已保留，可重试）" % (
                 restored, len(unrestored))
+            if unverified:
+                msg += "；其中 %d 个文件已变化、缺失或旧日志没有身份信息，请手动核对" % unverified
             if not saved:
                 msg += "；撤销日志写入失败"
             self._set_message(msg)
@@ -2505,7 +2553,10 @@ class AiBridge(QObject):
         for group in groups:
             members = []
             for mid in group["ids"]:
-                row = model.get(model.indexOfMediaId(mid))
+                idx = model.indexOfMediaId(mid)
+                if idx is None or idx < 0:
+                    return {}
+                row = model.get(idx)
                 if not row or row["kind"] == "video":
                     return {}
                 path = row["path"]
@@ -2515,7 +2566,11 @@ class AiBridge(QObject):
                         if not files[src]:
                             return {}
                 members.append(row)
+            if len(members) < 2:
+                return {}
             clusters.append(members)
+        if not clusters:
+            return {}
         limit = self._config.large_file_mb << 20
         self._local_archive = (model.folderPath, self.build_similar_groups(clusters), files)
         return dict(groups=len(clusters), count=len(files),
@@ -2538,6 +2593,10 @@ class AiBridge(QObject):
         if not approveLarge and any(r[3] > self._config.large_file_mb << 20 for r in files.values()):
             return "大文件尚未授权"
         self._similar_groups = groups
+        self._archive_stamps = {
+            os.path.normcase(os.path.abspath(path)): [size, mtime, dev, ino]
+            for path, (_, dev, ino, size, mtime) in files.items()
+        }
         self._similar_flatten = False
         return self.archiveSimilarGroups([])["message"]
 
@@ -2545,8 +2604,10 @@ class AiBridge(QObject):
     def canUndoArchive(self):
         ops = self._load_reject_log().get("operations") or []
         folder = self._media_model.folderPath
-        return bool(folder and ops and ops[-1].get("kind") == "archive"
-                    and _key_for(ops[-1]["folder"]) == _key_for(os.path.join(folder, SIMILAR_DIR_NAME)))
+        dest = ops[-1].get("folder") if ops else None
+        return bool(folder and isinstance(dest, str) and dest and ops[-1].get("kind") == "archive"
+                    and os.path.normcase(os.path.abspath(dest)) ==
+                    os.path.normcase(os.path.abspath(os.path.join(folder, SIMILAR_DIR_NAME))))
 
     @Slot(result=str)
     def undoArchive(self):
@@ -2569,10 +2630,10 @@ class AiBridge(QObject):
             self._set_message("审片还在进行，结束后再归档")
             return {"ok": 0, "groups": 0, "message": self._message}
         try:
-            wanted = {int(x) for x in (ids or [])
-                      if str(x).strip() not in ("", "None")}
-        except Exception:
-            wanted = set()
+            wanted = {int(str(x)) for x in ids}
+        except (TypeError, ValueError):
+            self._set_message("分组编号无效，请重新选择")
+            return {"ok": 0, "groups": 0, "message": self._message}
         selected = [g for g in groups
                     if not wanted or int(g.get("id", -1)) in wanted]
         if not selected:
@@ -2583,6 +2644,7 @@ class AiBridge(QObject):
         failed = 0
         done_ids: set[int] = set()
         last_root = ""
+        last_error = ""
         for group in selected:
             paths = [str(p) for p in group.get("paths", [])
                      if p and os.path.isfile(str(p))]
@@ -2598,14 +2660,25 @@ class AiBridge(QObject):
             made = False
             # 每个 JPG 还要带上同目录同名 RAW（照片墙隐藏了 RAW 行，但文件得一起走）
             jobs: list[str] = []
+            seen_paths = set()
             for src in paths:
-                jobs.append(src)
                 try:
                     twin = raw_twin_of(src)
                 except Exception:
                     twin = ""
-                if twin and os.path.normcase(twin) not in {os.path.normcase(x) for x in jobs}:
-                    jobs.append(twin)
+                for candidate in (src, twin):
+                    key = os.path.normcase(candidate or "")
+                    if candidate and key not in seen_paths:
+                        jobs.append(candidate)
+                        seen_paths.add(key)
+            stamps = {src: _stamp(src) for src in jobs}
+            if self._archive_stamps is not None and any(
+                    not stamp or self._archive_stamps.get(os.path.normcase(os.path.abspath(src))) != stamp
+                    for src, stamp in stamps.items()):
+                failed += len(jobs)
+                last_error = "分组文件已变化，请重新识别"
+                continue
+            previous_count = len(moved)
             for src in jobs:
                 try:
                     if not made:
@@ -2615,27 +2688,21 @@ class AiBridge(QObject):
                     snapshot: object = ""
                     with self._lock:
                         item = self._results.get(_key_for(src))
-                        if item:
-                            snapshot = {
-                                "level": str(item.get("level", "")),
-                                "reason": str(item.get("reason", "")),
-                                "score": item.get("score"),
-                                "stage": str(item.get("stage", "vlm")),
-                                "pair_raw": str(item.get("pair_raw", "") or ""),
-                            }
-                    shutil.move(src, dst)
+                        if _current(item):
+                            snapshot = dict(item)
+                    dst = move_unique(src, dst, stamps[src])
                     moved.append({"src": src, "dst": dst, "recycle": False,
-                                  "result": snapshot})
+                                  "stamp": _stamp(dst), "result": snapshot})
                 except Exception as exc:  # noqa: BLE001
                     failed += 1
-                    self._set_message("归档失败：%s（%s）"
-                                      % (os.path.basename(src), exc))
-            done_ids.add(int(group.get("id", -1)))
-            last_root = root
+                    last_error = "归档失败：%s（%s）" % (os.path.basename(src), exc)
+            if len(moved) > previous_count:
+                done_ids.add(int(group.get("id", -1)))
+                last_root = root
 
         if not moved:
-            self._set_message("没有可归档的文件（可能已被移动或删除）")
-            return {"ok": 0, "groups": 0, "message": self._message}
+            self._set_message(last_error or "没有可归档的文件（可能已被移动或删除）")
+            return {"ok": 0, "failed": failed, "groups": 0, "message": self._message}
 
         log = self._load_reject_log()
         log.setdefault("operations", []).append({
@@ -2655,7 +2722,7 @@ class AiBridge(QObject):
         if self._similar_flatten:
             msg += "，全部放在同一文件夹"
         if failed:
-            msg += "，%d 个失败" % failed
+            msg += "，%d 个失败。%s" % (failed, last_error)
         if not saved:
             msg += "；但撤回日志写入失败，本次无法撤回"
         self._set_message(msg)
@@ -2713,6 +2780,8 @@ class AiBridge(QObject):
         with self._lock:
             items = list(self._results.values())
         for item in items:
+            if not _current(item):
+                continue
             level = str(item.get("level", ""))
             if level in ("blue", "green", "red"):
                 counts[level] += 1
@@ -2761,7 +2830,7 @@ class AiBridge(QObject):
 
             with self._lock:
                 items = list(self._results.values())
-            by_norm = {_norm_lookup_key(str(it.get("path", ""))): it for it in items}
+            by_norm = {_norm_lookup_key(str(it.get("path", ""))): it for it in items if _current(it)}
             # 同一 stem 的多个文件（IMG.JPG / IMG.CR2）要各写各的 sidecar
             stem_count: dict[tuple[str, str], int] = {}
             for path in raw_targets:
@@ -2799,7 +2868,7 @@ class AiBridge(QObject):
                     '</dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>'
                     '<?xpacket end="w"?>' % level
                 )
-                with open(dst, "w", encoding="utf-8", newline="\n") as fh:
+                with open(dst, "x", encoding="utf-8", newline="\n") as fh:
                     fh.write(text)
                 used.add(os.path.normcase(dst))
                 written += 1

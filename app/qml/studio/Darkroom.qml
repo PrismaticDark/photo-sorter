@@ -227,6 +227,10 @@ Item {
             id: carousel
             objectName: "studioRing"
             anchors.fill: parent
+            turns: {
+                ui.st.revision
+                return slotIndex.map(i => i < 0 ? 0 : (Studio.photo(Studio.atIndex(i)).edits?.rotation || 0)).join("")
+            }
             bridge: viewerBridge
             pixelDensityLimit: ui.o.enlarge ? 0 : Screen.devicePixelRatio * ui.factor
             active: room.ringMode

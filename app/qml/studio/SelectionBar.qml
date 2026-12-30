@@ -64,7 +64,7 @@ LiquidCapsule {
         }
         PillButton {icon:"unmarked";tip:ui.l("clear")+"   "+ui.o.keys.clear;onHit:ui.run("clear")}
         PillButton {icon:"tag";label:dock.wide?ui.l("tags"):"";tip:ui.l("tags")+"   "+ui.o.keys.tags;onHit:ui.pop("tags",this)}
-        PillButton {visible:dock.selected;icon:"rotate";tip:ui.l("rotate")+"   "+ui.o.keys.rotate;onHit:ui.run("rotate")}
+        PillButton {objectName:"gridRotate";visible:dock.selected;icon:"rotate";tip:ui.l("rotate")+"   "+ui.o.keys.rotate;onHit:ui.run("rotate")}
         PillButton {visible:dock.selected;icon:"tune";tip:ui.l("paste")+"   "+ui.o.keys.paste;onHit:ui.run("paste")}
         PillButton {visible:ui.st.selected>1;icon:"compare";label:dock.wide?(ui.st.selected>4?ui.t("淘汰赛","Playoff"):ui.l("compare")):"";tip:ui.l("compare")+"   "+ui.o.keys.compare;onHit:ui.run("compare")}
     }

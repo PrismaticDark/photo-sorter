@@ -372,7 +372,7 @@ Item {
             {text:ui.t("用外部软件编辑副本","Edit a copy externally"),icon:"openfolder",enabled:ui.cur.kind!=="video"},
             {text:ui.l("export"),icon:"arrowupload"},
             {text:ui.t("合并所选","Group selection"),icon:"stack",separatorBefore:true,enabled:ui.st.selected>1&&!ui.o.flat},
-            {text:ui.t("撤销分组","Undo grouping"),enabled:(settingsBridge.classification.storage==="physical"||viewerBridge.classification.canUndo)&&!ui.o.flat}
+            {text:ui.t("撤销分组","Undo grouping"),icon:"undo",enabled:(settingsBridge.classification.storage==="physical"||viewerBridge.classification.canUndo)&&!ui.o.flat}
             ,{text:ui.t("指定文件分类…","Assign category…"),icon:"folder",enabled:settingsBridge.categoryList.length>0}
         ]
         onTriggered:index=>{

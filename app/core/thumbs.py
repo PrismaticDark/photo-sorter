@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -223,7 +224,9 @@ class ThumbCache:
             self._misses += 1
             return None
         key = str(row[0])
-        fpath = Path(row[1]) if row[1] else self._file_for(key)
+        if not re.fullmatch(r"[0-9a-f]{24}", str(key)):
+            return None
+        fpath = self._file_for(key)
         img = self._load(fpath, key)
         if img is None:
             self._misses += 1
@@ -348,7 +351,7 @@ class ThumbCache:
         known = {str(row[0]) for row in rows}
         try:
             for p in self._dir.glob("*.jpg"):
-                if p.stem not in known:
+                if re.fullmatch(r"[0-9a-f]{24}", p.stem) and p.stem not in known:
                     try:
                         p.unlink(missing_ok=True)
                     except Exception:
@@ -363,9 +366,7 @@ class ThumbCache:
             if total <= target:
                 break
             try:
-                if file:
-                    Path(file).unlink(missing_ok=True)
-                else:
+                if re.fullmatch(r"[0-9a-f]{24}", str(key)):
                     self._file_for(key).unlink(missing_ok=True)
             except Exception:
                 pass
@@ -398,27 +399,17 @@ class ThumbCache:
         if db is not None:
             try:
                 with self._db_lock:
-                    rows = db.execute("SELECT file FROM thumbs").fetchall()
-            except Exception:
-                rows = []
-                self._errors += 1
-            for (file,) in rows:
-                try:
-                    if file:
-                        Path(file).unlink(missing_ok=True)
-                except Exception:
-                    pass
-            try:
-                with self._db_lock:
                     db.execute("DELETE FROM thumbs")
                     db.commit()
             except Exception:
                 self._errors += 1
         try:
             for p in self._dir.glob("*.jpg"):
-                p.unlink(missing_ok=True)
+                if re.fullmatch(r"[0-9a-f]{24}", p.stem):
+                    p.unlink(missing_ok=True)
             for p in self._dir.glob("*.tmp"):
-                p.unlink(missing_ok=True)
+                if re.fullmatch(r"\.[0-9a-f]{24}\.\d+\.\d+\.tmp", p.name):
+                    p.unlink(missing_ok=True)
         except Exception:
             self._errors += 1
         with self._lock:

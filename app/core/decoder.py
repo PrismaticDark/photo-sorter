@@ -557,7 +557,7 @@ def _probe_animated_fast(path: str, suffix: str) -> bool | None:
                     if ctype in (b"IDAT", b"IEND"):
                         return False
                     f.seek(length + 4, 1)  # 跳过数据 + CRC
-            return False
+            return None  # 元数据块过多，交给 Pillow 确认
         if suffix == ".webp":
             with open(path, "rb") as f:
                 head = f.read(12)
@@ -572,7 +572,7 @@ def _probe_animated_fast(path: str, suffix: str) -> bool | None:
                     if ctype in (b"ANIM", b"ANMF"):
                         return True
                     f.seek(length + (length & 1), 1)
-            return False
+            return None
         if suffix == ".gif":
             with open(path, "rb") as f:
                 head = f.read(13)

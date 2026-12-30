@@ -262,6 +262,12 @@ ApplicationWindow {
             if(["done","cancelled","failed"].includes(processBridge.stage))Studio.refresh()
         }
     }
+    Rectangle {
+        anchors.fill: parent
+        visible: ui.visibility === Window.Windowed
+        color: "transparent"
+        border.color: Qt.alpha(ui.ink, ui.active ? .14 : .08)
+    }
     Repeater {
         model:[Qt.LeftEdge,Qt.RightEdge,Qt.TopEdge,Qt.BottomEdge,Qt.LeftEdge|Qt.TopEdge,Qt.RightEdge|Qt.TopEdge,Qt.LeftEdge|Qt.BottomEdge,Qt.RightEdge|Qt.BottomEdge]
         MouseArea {
@@ -271,7 +277,9 @@ ApplicationWindow {
             enabled:ui.visibility===Window.Windowed
             width:horizontal?6:parent.width;height:vertical?6:parent.height
             x:modelData&Qt.RightEdge?parent.width-width:0;y:modelData&Qt.BottomEdge?parent.height-height:0
-            cursorShape:horizontal?(vertical?Qt.SizeFDiagCursor:Qt.SizeHorCursor):Qt.SizeVerCursor
+            cursorShape: !horizontal ? Qt.SizeVerCursor : !vertical ? Qt.SizeHorCursor
+                         : modelData === (Qt.LeftEdge | Qt.TopEdge) || modelData === (Qt.RightEdge | Qt.BottomEdge)
+                           ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
             onPressed:ui.startSystemResize(modelData)
         }
     }

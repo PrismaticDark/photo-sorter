@@ -11,6 +11,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtCore import Qt
 from app.core.decoder import decode_image
 from app.core.library import identity
+from app.core.pipeline import publish_file
 
 LOOKS=["Original","Chrome","Warm Film","Nordic","Mono","Faded","Velvia"]
 NEUTRAL=dict(filter="Original", light=0, curve=[0,64,128,192,255], angle=0,
@@ -181,22 +182,16 @@ def export_files(entries,dest,bake,profiles):
                     if im is not None:
                         im.save(temp,format="JPEG",quality=96,subsampling=0)
                     else:
-                        shutil.copy2(path,temp)
+                        shutil.copyfile(path,temp)
+                        st = path.stat()
+                        os.utime(temp, ns=(st.st_atime_ns, st.st_mtime_ns))
                     if identity(path)!=it["_stamp"]:
                         raise ValueError("文件已改变 / Changed")
                     target=folder/name
                     n=1
                     while True:
                         try:
-                            # Exclusive creation, including when two exports race.
-                            with target.open("xb") as out:
-                                try:
-                                    with temp.open("rb") as src:
-                                        shutil.copyfileobj(src,out)
-                                except BaseException:
-                                    out.close()
-                                    target.unlink(missing_ok=True)
-                                    raise
+                            publish_file(temp, target)
                             break
                         except FileExistsError:
                             target=folder/(Path(name).stem+f"-{n}"+Path(name).suffix)

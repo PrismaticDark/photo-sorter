@@ -234,7 +234,10 @@ Item {
             enabled: !editor.confirming
             Btn {
                 icon: "rotate"; label: ui.l("rotate")
-                onHit: editor.set("rotation", (draft.rotation + 1) % 4)
+                onHit: {
+                    editor.draft = Studio.rotatedEdits(editor.draft)
+                    ui.draft = editor.wall ? null : Object.assign({}, editor.draft, {crop: [0,0,1,1]})
+                }
             }
             Btn {
                 label: editor.leveling ? ui.t("取消拉直", "Cancel leveling") : ui.t("水平仪", "Level")

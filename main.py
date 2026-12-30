@@ -469,6 +469,14 @@ def main() -> int:
             # installEventFilter / frameSwapped，否则快捷键和帧率统计会失效。
             print("[main] 警告：无法取得 QQuickWindow，"
                   "全局快捷键与帧率统计可能不可用", file=sys.stderr)
+    if not classic and sys.platform == "win32" and sys.getwindowsversion().build >= 22000:
+        # Windows 11 DWM rounds the outer frame and handles maximized corners.
+        import ctypes
+        preference = ctypes.c_int(2)  # DWMWCP_ROUND
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(int(window.winId())), 33,  # DWMWA_WINDOW_CORNER_PREFERENCE
+            ctypes.byref(preference), ctypes.sizeof(preference),
+        )
     runtime.attach(window)
 
     # 命令行参数：支持传入文件夹或单个媒体文件；显式给出路径时直接进入工作区

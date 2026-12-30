@@ -1077,7 +1077,8 @@ class ProcessBridge(QObject):
             if entry.get("mode") == "copy":
                 continue
             if ((entry["size"] and st.st_size != entry["size"])
-                    or (entry.get("mtime") and st.st_mtime != entry["mtime"])
+                    or (not entry.get("sourceStamp") and entry.get("mtime")
+                        and st.st_mtime != entry["mtime"])
                     or (st.st_size > limit and not entry["isLarge"])):
                 raise ValueError(f"文件信息已变化，请重新核对：{path}")
             sources[path] = st
@@ -1161,8 +1162,7 @@ class ProcessBridge(QObject):
             choice = "cancel" if cancel.is_set() else self._decision_value
             self._decision_value = ""
             if choice == "retry":
-                # 只重拷失败的项：失败项的目标文件已被删除，直接重复校验旧的
-                # 复制结果永远不可能通过，还可能把「没抽中的坏项」当成全部通过。
+                # 保留旧副本，失败项重新复制到未占用的路径后再校验。
                 retry_jobs = [j for j in fav_jobs if j.src in verify_failed_srcs]
                 if not retry_jobs:
                     # 失败项已不在本次清单里，重试没有意义，按「跳过」收尾

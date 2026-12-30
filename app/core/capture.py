@@ -191,7 +191,7 @@ def score_burst(items):
 def motion_file(path, directory):
     p=Path(path)
     mov=next((f for f in p.parent.iterdir() if f.stem.casefold()==p.stem.casefold()
-              and f.suffix.lower()==".mov"),None)
+              and f.suffix.lower()==".mov" and f.is_file()),None)
     if mov:
         return str(mov)
     with p.open("rb") as f:

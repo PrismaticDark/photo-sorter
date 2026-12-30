@@ -81,6 +81,12 @@ def check():
     a,b,c,d = s.grid[:4]
     click(0)
     assert s.selection()==[a] and s.view["mode"]=="grid"
+    QTest.qWait(250)
+    for turn in (1, 2, 3, 0):
+        hit("gridRotate")
+        thumb = next(t for t in visible_items("gridThumb") if t.property("mid")==a)
+        assert thumb.rotation()==90*turn and s.selection()==[a] and s.view["mode"]=="grid"
+        assert not s.photo(b)["edits"].get("rotation")
     click(2,Qt.ControlModifier)
     assert s.selection()==[a,c]
     click(0,Qt.ShiftModifier)
@@ -106,6 +112,12 @@ def check():
         assert ring.property("active") and s.current()==c and not room.property("nativeMode")
     center = ring.property("slotIndex").toVariant().index(2)
     assert 0 < ring.property("slotW").toVariant()[center] <= 320
+    for turn in (1, 2, 3, 0):
+        s.rotate()
+        QTest.qWait(100)
+        assert ring.property("turns")[center] == str(turn)
+        w, h = [ring.property(key).toVariant()[center] for key in ("slotW", "slotH")]
+        assert (w < h) == bool(turn % 2), (turn, w, h)
     QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,QPoint(930,310))
     QTest.qWait(150)
     assert not ring.property("active") and s.current()==d

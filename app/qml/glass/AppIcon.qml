@@ -28,6 +28,15 @@ Item {
     function resolveIcon(name) {
         switch (name) {
         case "": return "";
+        case "checkmark":
+        case "tag":
+        case "compare":
+        case "crop":
+        case "openfolder":
+        case "arrowupload":
+        case "stack":
+        case "rotate":
+            return name;
         case "folder": return "folder";
         case "openFolder": return "openfolder";
         case "grid": return "grid";

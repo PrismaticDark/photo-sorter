@@ -54,6 +54,13 @@ def identity(path):
         return None
 
 
+def _filters(value):
+    if not isinstance(value, dict):
+        return {}
+    return {k: v for k, v in value.items()
+            if isinstance(v, str if k in ("search", "status") else list)}
+
+
 class LibraryStore(QObject):
     """Single writer, detached snapshots, never store jobs or file permissions."""
     failed = Signal(str)
@@ -67,16 +74,45 @@ class LibraryStore(QObject):
                 data = {}
         except (ValueError, OSError):
             data = {}
-        self.records = data.get("records", {})
-        self.options = {**deepcopy(DEFAULTS), **data.get("options", {})}
+        for field in ("records", "options", "tabs", "tags", "presets"):
+            if not isinstance(data.get(field), dict):
+                data[field] = {}
+        self.records = {k: v for k, v in data["records"].items()
+                        if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict)}
+        for _, record in self.records.values():
+            if not isinstance(record.get("tags", []), list):
+                record.pop("tags", None)
+            if not isinstance(record.get("edits", {}), dict):
+                record.pop("edits", None)
+        self.options = deepcopy(DEFAULTS)
+        for key, value in data["options"].items():
+            if key not in DEFAULTS or type(value) is type(DEFAULTS[key]):
+                self.options[key] = value
         self.options.pop("autoHide", None)
         # Older profiles saved the automatic upscaling default alongside user options.
         if not self.options.get("fitOnOpenV2"):
             self.options.update(enlarge=False, fitOnOpenV2=True)
-        self.tabs = data.get("tabs", {})
-        self.active = data.get("active", "")
-        self.tags = data.get("tags", {})
-        self.presets = data.get("presets", {})
+        if self.options["theme"] not in range(3):
+            self.options["theme"] = DEFAULTS["theme"]
+        if self.options["scheme"] not in range(len(SCHEMES)):
+            self.options["scheme"] = DEFAULTS["scheme"]
+        self.options["bindings"] = {
+            scheme: {k: v for k, v in mapping.items() if k in KEYS and isinstance(v, str)}
+            for scheme, mapping in self.options["bindings"].items() if isinstance(mapping, dict)}
+        self.options["profiles"] = [p for p in self.options["profiles"] if isinstance(p, str) and p]
+        self.options["offsets"] = {k: v for k, v in self.options["offsets"].items()
+                                   if type(v) in (int, float)}
+        self.tabs = {k: v for k, v in data["tabs"].items() if isinstance(v, dict)}
+        for root, tab in self.tabs.items():
+            if not isinstance(tab.get("folder"), str) or not tab["folder"]:
+                tab["folder"] = root
+            tab["filters"] = _filters(tab.get("filters"))
+            if tab.get("sort") not in range(8):
+                tab["sort"] = 0
+        self.active = data.get("active") if isinstance(data.get("active"), str) else ""
+        self.tags = {k: v for k, v in data["tags"].items()
+                     if isinstance(v, dict) and isinstance(v.get("name"), str)}
+        self.presets = {k: _filters(v) for k, v in data["presets"].items()}
         self.writer = ThreadPoolExecutor(1, thread_name_prefix="library-save")
         self.timer = QTimer(self, singleShot=True, interval=350)
         self.timer.timeout.connect(self.flush)
@@ -109,7 +145,10 @@ class LibraryStore(QObject):
     def read(self, item):
         key = item.setdefault("_libraryKey", _key(item["path"]))
         entry = self.records.get(key)
-        return entry[1] if entry and entry[0] == item.get("_stamp") else {}
+        if (isinstance(entry, list) and len(entry) == 2
+                and entry[0] == item.get("_stamp") and isinstance(entry[1], dict)):
+            return entry[1]
+        return {}
 
     def write(self, item, record):
         key = item.setdefault("_libraryKey", _key(item["path"]))

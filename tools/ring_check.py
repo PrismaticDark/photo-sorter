@@ -917,6 +917,14 @@ def main() -> int:
     viewer_bridge._inflight.discard(mid_r2)
     viewer_bridge._preview_ids.discard(mid_r2)
     v_r2_old = int(viewer_bridge._versions.get(mid_r2, 0))
+    updates = {}
+    def record_url():
+        indices = list(js(ring.property("slotIndex")) or [])
+        if 2 in indices and viewer_bridge.currentIndex == 2:
+            url = js(ring.property("slotUrl"))[indices.index(2)]
+            updates.setdefault(url, abs(float(ring.property("targetPos")) -
+                                        float(ring.property("centerPos"))))
+    ring.slotUrlChanged.connect(record_url)
     viewer_bridge.openIndex(1)
     pump(8)
     viewer_bridge.openIndex(2)
@@ -928,7 +936,7 @@ def main() -> int:
         if (2 in slots and viewer_bridge._versions.get(mid_r2, 0) > v_r2_old
                 and urls[slots.index(2)] == viewer_bridge.imageUrlAt(2)):
             break
-    diff_now = abs(float(ring.property("targetPos")) - float(ring.property("centerPos")))
+    ring.slotUrlChanged.disconnect(record_url)
     slot_idx = list(js(ring.property("slotIndex")) or [])
     slot_urls = list(js(ring.property("slotUrl")) or [])
     url_r2 = slot_urls[slot_idx.index(2)] if 2 in slot_idx else ""
@@ -936,6 +944,7 @@ def main() -> int:
         c_r2 = viewer_bridge._cache.get(mid_r2)
     new_ver = int(c_r2.get("version", 0)) if c_r2 else 0
     expect_url = viewer_bridge.imageUrlAt(2)
+    diff_now = updates.get(expect_url, 0.0)
     check("连翻途中（尚未落位）当前槽 URL 已更新为解码中的版本",
           diff_now > 0.004 and new_ver > v_r2_old
           and url_r2 == expect_url and url_r2 != "",
