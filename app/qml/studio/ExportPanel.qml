@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
@@ -83,6 +84,8 @@ Item {
                     required property int index
                     readonly property bool active: panel.bake === (index === 1)
                     width: (parent.width - 10) / 2; height: 79; radius: 9
+                    PressMotion { id: formatPress; down: pick.pressed; strength: .032 }
+                    scale: formatPress.scale
                     color: active ? ui.tint : pick.containsMouse ? ui.hover : ui.panel
                     border.color: active ? ui.blue : ui.line
                     Rectangle {

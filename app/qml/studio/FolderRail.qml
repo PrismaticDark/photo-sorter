@@ -1,10 +1,13 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
     id:rail
     property bool expanded:true
-    height:expanded?98:36
+    height: 36 + 62 * folderMotion.value
+    clip: folderMotion.value < 1
+    Reveal { id: folderMotion; shown: rail.expanded; enter: 280 }
     Btn {
         x:-4;y:5;height:30;icon:expanded?"chevrondown":"chevronright";glyph:13;px:12;bold:true
         label:ui.t("文件夹  ","Folders  ")+ui.nav.folders.length;tone:ui.muted
@@ -23,8 +26,10 @@ Item {
     }
     ListView {
         id:folders;y:38;width:parent.width;height:60;orientation:ListView.Horizontal;spacing:8;clip:true
-        visible:rail.expanded
-        model:rail.visible&&rail.expanded?ui.nav.folders:[]
+        visible:rail.expanded || folderMotion.value > 0
+        opacity:folderMotion.phase(.08, .85)
+        enabled:rail.expanded
+        model:visible?ui.nav.folders:[]
         boundsBehavior:Flickable.StopAtBounds
         readonly property int columns:Math.max(1,Math.floor((width+8)/198))
         readonly property real span:Math.floor((width+8)/columns)
@@ -38,6 +43,8 @@ Item {
             function requestCover(){App.mediaModel.requestFolderPreview(modelData.path,previewCount,112)}
             onPreviewCountChanged:Qt.callLater(requestCover)
             width:folders.span-8;height:56;radius:8
+            PressMotion { id: tilePress; down: hit.pressed; strength: .045 }
+            scale: tilePress.scale
             color:hit.containsMouse?ui.hover:ui.panel;border.color:hit.containsMouse?ui.blue:ui.line
             Rectangle {
                 x:7;y:7;width:42;height:42;color:ui.tile;radius:5

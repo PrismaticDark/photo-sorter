@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 import QtQuick.Window
 
@@ -31,6 +32,8 @@ Rectangle {
             height:28
             width:Math.max(124,Math.min(202,folderTitle.implicitWidth+66))
             radius:8
+            PressMotion { id: tabPress; down: tabHit.pressed; strength: .035 }
+            scale: tabPress.scale
             color:chosen?ui.tint:tabHit.containsMouse?ui.hover:"transparent"
             border.color:chosen?Qt.alpha(ui.blue,.18):"transparent"
             Ico {x:10;y:7;width:14;icon:"folder";tint:tabItem.chosen?ui.blue:ui.muted}

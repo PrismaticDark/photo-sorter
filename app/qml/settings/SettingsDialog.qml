@@ -5,7 +5,7 @@ import settings
 /*
  * SettingsDialog —— 设置独立弹窗。
  * 通过工具栏/工具坞打开，支持直接定位到指定分栏。
- * 打开：遮罩淡入 + 卡片从 0.94 放大上浮；关闭反向收起。
+ * 先展开面板，再引入设置内容；关闭反向收起。
  */
 Item {
     id: root
@@ -27,7 +27,7 @@ Item {
         root._closing = false;
         root.visible = true;
         revealAnim.stop();
-        revealAnim.duration = Tokens.durEnter;
+        revealAnim.duration = Tokens.durReveal;
         revealAnim.easing.type = Easing.BezierSpline;
         revealAnim.easing.bezierCurve = Tokens.easeEmphasized;
         revealAnim.from = root.reveal;
@@ -88,9 +88,9 @@ Item {
         width: Math.min(1040, parent.width - Tokens.spaceXL * 2)
         height: Math.min(720, parent.height - Tokens.spaceXL * 2)
         opacity: root.reveal
-        scale: 0.94 + 0.06 * root.reveal
+        scale: 0.86 + 0.14 * root.reveal + .035 * Math.sin(root.reveal * Math.PI)
         transformOrigin: Item.Center
-        property real lift: (1.0 - root.reveal) * 22
+        property real lift: (1.0 - root.reveal) * 48
 
         transform: Translate { y: card.lift }
 
@@ -106,6 +106,8 @@ Item {
 
         SettingsView {
             id: settingsView
+            opacity: root.reveal * root.reveal
+            transform: Translate { y: card.lift * .4 }
             anchors.fill: parent
             anchors.margins: Tokens.spaceS
             bridge: settingsBridge

@@ -1,11 +1,12 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
     id: palette
     implicitWidth: 630
     implicitHeight: 506
-    readonly property bool replace: ui.modal === "replace"
+    readonly property bool replace: overlay.kind === "replace"
     function search() {
         let query = field.text.trim()
         results.model = replace ? Studio.candidates(query) : commands(query)
@@ -101,6 +102,8 @@ Item {
             required property int index
             readonly property bool current: index === results.currentIndex
             width: results.width - 12; height: 39; radius: 7
+            PressMotion { id: resultPress; down: resultHit.pressed; strength: .02 }
+            scale: resultPress.scale
             color: current ? ui.tint : "transparent"
             Ico {
                 x: 13; anchors.verticalCenter: parent.verticalCenter
@@ -123,6 +126,7 @@ Item {
                 }
             }
             MouseArea {
+                id: resultHit
                 anchors.fill: parent; hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onPositionChanged: results.currentIndex = result.index

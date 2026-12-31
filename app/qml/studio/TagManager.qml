@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
@@ -64,6 +65,8 @@ Item {
             color: manager.editing === modelData ? ui.tint : hit.containsMouse ? ui.tile : "transparent"
             Rectangle {
                 x: 10; y: 11; width: 18; height: 18; radius: 5
+                PressMotion { id: checkPress; down: hit.pressed; strength: .18 }
+                scale: checkPress.scale
                 color: row.status ? ui.solidBlue : "transparent"
                 border.color: row.status ? color : ui.muted; opacity: manager.hasTarget ? 1 : 0.35
                 Ico { visible: row.status === 2; anchors.centerIn: parent; icon: "checkmark"; tint: "white"; width: 13 }
@@ -115,6 +118,8 @@ Item {
                     required property string modelData
                     required property int index
                     width: 31; height: 31; radius: 16; color: "transparent"
+                    PressMotion { id: colorPress; down: picker.pressed; strength: .15 }
+                    scale: colorPress.scale
                     border.color: manager.shade === modelData ? ui.ink : picker.containsMouse ? ui.muted : "transparent"
                     border.width: 2
                     Rectangle { anchors.centerIn: parent; color: swatch.modelData; width: 21; height: 21; radius: 11 }

@@ -1,13 +1,25 @@
 import QtQuick
 import QtQuick.Controls
+import glass
 
 Item {
     id: overlay
-    readonly property string kind: ui.modal
+    required property string kind
+    required property var anchor
+    signal dismissed()
+    function dismiss() { motion.shown = false }
+    Reveal {
+        id: motion
+        enter: overlay.menu ? 275 : overlay.kind === "settings" ? 440 : 365
+        enterCurve: [0.24, 0.46, 0.24, 1, 1, 1]
+        exit: overlay.menu ? 140 : 195
+        onDismissed: overlay.dismissed()
+    }
+    readonly property real progress: motion.value
     readonly property bool menu: ["more", "sort", "presets", "selection", "assignCategory"].includes(kind)
-    readonly property bool palette: kind === "palette" || kind === "replace"
+    readonly property bool isPalette: kind === "palette" || kind === "replace"
+    readonly property bool settings: kind === "settings"
     readonly property bool editing: kind === "edit" || kind === "filters"
-    readonly property var anchor: menu ? ui.menuAnchor : null
 
     function requestClose(next) {
         if (editor.item && kind === "edit") {
@@ -20,23 +32,24 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: overlay.menu || overlay.editing ? "transparent" : "#66081120"
+        opacity: motion.phase(0, .94)
         MouseArea {
             anchors.fill: parent
             onClicked: if (overlay.kind !== "edit") overlay.requestClose()
         }
     }
-    Card {
+    Item {
         id: card
+        objectName: "overlayCard"
         visible: !overlay.editing
         width: Math.min(overlay.width - 44, content.item ? content.item.implicitWidth : 440)
         height: Math.min(overlay.height - 44, content.item ? content.item.implicitHeight : 300)
-        radius: overlay.menu ? 10 : 15
         x: Math.round(!overlay.menu ? (overlay.width - width) / 2
             : overlay.anchor ? Math.max(12, Math.min(overlay.width - width - 12, overlay.anchor.x + overlay.anchor.width - width))
             : overlay.width - width - 20)
         y: {
             if (!overlay.menu)
-                return Math.round((overlay.height - height) * (overlay.palette ? 0.36 : 0.5))
+                return Math.round((overlay.height - height) * (overlay.isPalette ? 0.36 : 0.5))
             let a = overlay.anchor
             let below = a ? a.y + a.height + 6 : 80
             let above = a ? a.y - height - 6 : 0
@@ -44,14 +57,49 @@ Item {
                 return Math.round(above)
             return Math.round(Math.max(12, Math.min(overlay.height - height - 12, below)))
         }
-        MouseArea { anchors.fill: parent }
-        Loader {
-            id: content
-            anchors.fill: parent
-            active: !overlay.editing && !!overlay.kind
-            sourceComponent: overlay.menu ? menuComponent : overlay.palette ? paletteComponent
-                      : overlay.kind === "tags" ? tagComponent : overlay.kind === "settings" ? settingsComponent
-                      : overlay.kind === "export" ? exportComponent : overlay.kind === "stackScope" ? scopeComponent : formComponent
+        // Grow the shell from the invoking button. Keep the loaded layout at its
+        // final size throughout, so text never stretches or reflows mid-flight.
+        readonly property real startX: overlay.anchor ? overlay.anchor.x + overlay.anchor.width/2 - x : width/2
+        readonly property real startY: overlay.anchor ? overlay.anchor.y + overlay.anchor.height/2 - y
+                                                      : overlay.menu ? 0 : height/2 + (overlay.isPalette ? -44 : 38)
+        readonly property real rest: 1 - motion.value
+        readonly property real unfold: motion.phase(0, .80)
+        readonly property real bodyIn: motion.phase(.30, .87)
+        readonly property real settle: motion.phase(.78, .92) - motion.phase(.92, 1)
+        opacity: motion.phase(0, .42)
+        scale: 1 + .009 * settle
+        Card {
+            id: shell
+            objectName: "overlayShell"
+            width: card.width - (card.width - Math.min(card.width, overlay.anchor ? overlay.anchor.width : 130)) * card.rest * card.rest
+            height: 36 + (card.height - 36) * card.unfold
+            radius: (overlay.menu ? 10 : 15) + 3 * (1 - card.unfold)
+            x: (card.width - width)/2 + (card.startX - card.width/2) * card.rest * card.rest
+            y: (card.height - height)/2 + (card.startY - card.height/2) * (1 - card.unfold)
+            MouseArea { anchors.fill: parent }
+            Ico {
+                visible: overlay.settings && opacity > 0
+                anchors.centerIn: parent
+                icon: "settings"; width: 22; tint: ui.blue
+                rotation: 110 * motion.value
+                opacity: 1 - motion.phase(.23, .58)
+            }
+            Item {
+                anchors.fill: parent
+                clip: card.bodyIn < 1
+                Loader {
+                    id: content
+                    anchors.centerIn: parent
+                    width: card.width; height: card.height
+                    opacity: card.bodyIn
+                    scale: .954 + .046 * card.bodyIn
+                    transform: Translate { y: 15 * (1 - card.bodyIn) }
+                    active: !overlay.editing
+                    sourceComponent: overlay.menu ? menuComponent : overlay.isPalette ? paletteComponent
+                              : overlay.kind === "tags" ? tagComponent : overlay.kind === "settings" ? settingsComponent
+                              : overlay.kind === "export" ? exportComponent : overlay.kind === "stackScope" ? scopeComponent : formComponent
+                }
+            }
         }
     }
     Loader {
@@ -59,6 +107,7 @@ Item {
         anchors.fill: parent
         active: overlay.editing
         source: "Editor.qml"
+        opacity: motion.phase(0, .75)
     }
     Component { id: menuComponent; StudioMenu {} }
     Component { id: paletteComponent; CommandPalette {} }

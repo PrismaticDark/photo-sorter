@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
@@ -147,6 +148,8 @@ Item {
         onDoubleClicked:e=>{e.accepted=true}
         Rectangle {
             anchors.centerIn:parent;width:20;height:20;radius:6
+            PressMotion { id: markPress; down: check.pressed; strength: .17 }
+            scale: markPress.scale
             color:tile.chosen?ui.solidBlue:ui.dark?"#df15191f":"#efffffff"
             border.color:tile.chosen||check.containsMouse?ui.blue:ui.dark?"#b6c3d6":"#8697ad"
             Ico {anchors.centerIn:parent;icon:"checkmark";width:15;tint:"white";visible:tile.chosen}

@@ -65,6 +65,12 @@ def check():
     def key(k,mod=Qt.NoModifier):
         QTest.keyClick(window,k,mod)
         QTest.qWait(50)
+    def wait_for(predicate, timeout=1200):
+        for _ in range(timeout//20):
+            if predicate():
+                return True
+            QTest.qWait(20)
+        return predicate()
     def visible_items(name, item=None):
         item = window.contentItem() if item is None else item
         if not item.isVisible():
@@ -82,6 +88,14 @@ def check():
     click(0)
     assert s.selection()==[a] and s.view["mode"]=="grid"
     QTest.qWait(250)
+    rotate = visible_items("gridRotate")[0]
+    point = rotate.mapToScene(QPoint(int(rotate.width()/2), int(rotate.height()/2))).toPoint()
+    QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+    assert wait_for(lambda: rotate.scale() < .98)
+    QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
+    assert wait_for(lambda: rotate.scale() == 1)
+    assert s.photo(a)["edits"]["rotation"] == 1
+    s.undo(False)
     for turn in (1, 2, 3, 0):
         hit("gridRotate")
         thumb = next(t for t in visible_items("gridThumb") if t.property("mid")==a)
@@ -131,6 +145,12 @@ def check():
     actions = visible_items("detailActions")[0]
     inspector = visible_items("detailInspector")[0]
     assert actions.x() >= 0 and actions.x()+actions.width() <= inspector.x()
+    assert wait_for(lambda: actions.property("reveal") == 1)
+    for direction in (1, -1):
+        s.step(direction)
+        QTest.qWait(45)
+        assert actions.property("reveal")==1 and room.property("detail")
+    assert s.current()==c
     tid=s.saveTag("", "Test", s.options["colors"][0])
     s.tag(tid)
     QTest.qWait(100)
@@ -191,6 +211,10 @@ def check():
         QTest.qWait(100)
         assert window.property("modal")==name, name
         if name=="settings":
+            # Wait for the bottom row to enter the clipped panel in a 640px window.
+            shell = visible_items("overlayShell")[0]
+            card = visible_items("overlayCard")[0]
+            assert wait_for(lambda: shell.width()==card.width() and shell.height()==card.height())
             bridge = runtime.settings_bridge
             from app.core.config import Config
             slider = visible_items("glassClaritySlider")[0]
@@ -238,6 +262,16 @@ def check():
             continue
         key(Qt.Key_Escape)
         assert window.property("modal")=="", name
+    # A closing overlay must release focus and never destroy a newer panel.
+    window.run("settings")
+    QTest.qWait(80)
+    window.run("back")
+    window.run("palette")
+    QTest.qWait(420)
+    assert window.property("modal")=="palette" and len(visible_items("overlayCard"))==1
+    assert window.activeFocusItem().property("search")
+    key(Qt.Key_Escape)
+    assert wait_for(lambda: not visible_items("overlayCard"))
     from PIL import Image
     bursts = home / "bursts"
     bursts.mkdir()

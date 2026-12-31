@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 Rectangle {
     id: side
@@ -29,8 +30,8 @@ Rectangle {
         width: side.width-20;height:33;radius:10;x:10
         color:chosen?ui.tint:hov.containsMouse?ui.hover:"transparent"
         // 不做背景色过渡，避免深色切换瞬间深色文字/浅色文字与旧底色叠在一起。
-        scale: hov.pressed ? .963 : 1
-        Behavior on scale { NumberAnimation { duration: hov.pressed ? 75 : 285; easing.type: Easing.OutBack } }
+        PressMotion { id: rowPress; down: hov.pressed; strength: .038 }
+        scale: rowPress.scale
         Ico {x:parent.pad;width:13;icon:parent.icon;tint:parent.hue; anchors.verticalCenter:parent.verticalCenter}
         Rectangle {x:parent.pad+2;y:(parent.height-height)/2;width:8;height:8;radius:4;color:parent.dot||"transparent";border.color:parent.dot?Qt.alpha(ui.ink,.16):"transparent"}
         Txt {x:parent.pad+22;width:Math.max(1,parent.width-x-Math.max(36,countLabel.width+14));height:parent.height;color:parent.hue;font.bold:parent.chosen;text:parent.label}
@@ -45,6 +46,8 @@ Rectangle {
     Btn {x:parent.width-44;y:14;icon:"image";tip:ui.l("file")+"   "+ui.o.keys.file;onHit:Studio.choose(true)}
     Rectangle {
         x:12;y:60;width:parent.width-24;height:64;radius:9;color:reviewHit.containsMouse?ui.hover:ui.tile
+        PressMotion { id: reviewPress; down: reviewHit.pressed; strength: .035 }
+        scale: reviewPress.scale
         Txt {x:10;y:7;height:20;text:ui.t("核对全部标记","Review all flags");font.bold:true;font.pixelSize:12}
         Ico {anchors.right:parent.right;anchors.rightMargin:10;y:10;icon:"checklist";width:15;tint:ui.blue}
         Txt {x:10;y:27;height:17;width:parent.width-20;text:side.marked+" / "+side.total+"    ·    "+side.pctText;color:ui.muted;font.pixelSize:11}
@@ -105,7 +108,7 @@ Rectangle {
                 model:Object.keys(ui.o.tags)
                 Line {required property string modelData;property var tag:ui.o.tags[modelData]||{};dot:tag.color||"";label:tag.name||"";count:String(ui.st.counts[modelData]||0);chosen:(ui.st.filters.tags||[]).includes(modelData);onHit:Studio.filter("tags",modelData)}
             }
-            Btn {x:8;label:"＋  "+ui.l("addTag");tone:ui.muted;px:12;onHit:ui.pop("tags")}
+            Btn {x:8;label:"＋  "+ui.l("addTag");tone:ui.muted;px:12;onHit:ui.pop("tags",this)}
             Heading {
                 text:ui.t("参数与机型","Metadata");width:side.width-26
                 Btn {anchors.right:parent.right;label:side.expanded?ui.t("收起","Less"):ui.t("显示全部","More");tone:ui.blue;px:11;onHit:side.expanded=!side.expanded}
@@ -133,7 +136,7 @@ Rectangle {
     Rectangle {width:parent.width;y:parent.height-47;height:1;color:ui.line}
     Row {
         x:6;y:parent.height-39
-        Btn {width:(side.width-12)/2;label:ui.l("palette");tone:ui.muted;px:12;onHit:ui.pop("palette")}
-        Btn {width:(side.width-12)/2;label:ui.l("settings");tone:ui.muted;icon:"settings";glyph:14;px:12;onHit:ui.settings(0)}
+        Btn {width:(side.width-12)/2;label:ui.l("palette");tone:ui.muted;px:12;onHit:ui.pop("palette",this)}
+        Btn {width:(side.width-12)/2;label:ui.l("settings");tone:ui.muted;icon:"settings";glyph:14;px:12;onHit:ui.settings(0,this)}
     }
 }

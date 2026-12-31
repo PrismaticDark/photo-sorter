@@ -1,10 +1,11 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
     Row {
         anchors.right:parent.right;anchors.rightMargin:ui.pageMargin;y:16;spacing:6
-        Btn {icon:"settings";label:ui.l("settings");onHit:ui.settings(0)}
+        Btn {icon:"settings";label:ui.l("settings");onHit:ui.settings(0,this)}
     }
     Column {
         width:Math.min(690,parent.width-96);anchors.centerIn:parent;spacing:24
@@ -20,6 +21,10 @@ Item {
                             required property int index
                             width:80;height:86;radius:10
                             x:14+index*46;y:index===1?0:11;rotation:(index-1)*13;z:index===1?1:0
+                            transform: Rotation {
+                                origin.x: 40; origin.y: 86
+                                angle: (1 - index) * 28 * (1 - start.value)
+                            }
                             color:ui.panel;border.color:ui.line
                             Rectangle {
                                 x:5;y:5;width:70;height:62;radius:6;clip:true
@@ -63,7 +68,9 @@ Item {
                     }
                     Txt {height:23;text:ui.l(modelData);color:ui.muted;font.pixelSize:12}
                     HoverHandler {cursorShape:Qt.PointingHandCursor}
-                    TapHandler {onTapped:ui.run(modelData)}
+                    PressMotion { id: hintPress; down: hintTap.pressed }
+                    scale: hintPress.scale
+                    TapHandler {id:hintTap;onTapped:ui.run(modelData)}
                 }
             }
         }

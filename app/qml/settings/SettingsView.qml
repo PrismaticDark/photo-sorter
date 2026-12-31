@@ -48,7 +48,9 @@ Item {
             }
         }
     }
+    Reveal { id: pageMotion; shown: !root.embedded; enter: 310 }
     onCurrentIndexChanged: {
+        if (!embedded && pageMotion.ready) pageMotion.replay()
         if (currentIndex >= 0 && currentIndex < sections.length) {
             var id = sections[currentIndex].id;
             if (activeSection !== id) activeSection = id;
@@ -192,6 +194,8 @@ Item {
             model: root.sections
             delegate: Item {
                 id: navItem
+                PressMotion { id: navPress; down: navTap.pressed; strength: .045 }
+                scale: navPress.scale
                 required property var modelData
                 required property int index
                 width: nav.width
@@ -226,6 +230,7 @@ Item {
                 }
 
                 TapHandler {
+                    id: navTap
                     onTapped: {
                         root.currentIndex = navItem.index;
                         contentArea.contentY = 0;
@@ -277,6 +282,8 @@ Item {
 
         Column {
             id: contentColumn
+            opacity: root.embedded ? 1 : .2 + .8 * pageMotion.value
+            transform: Translate { x: root.embedded ? 0 : 26 * (1 - pageMotion.value) }
             width: contentArea.width
             spacing: Tokens.spaceXL
 

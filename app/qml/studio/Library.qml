@@ -6,13 +6,19 @@ Item {
     id: lib
     readonly property int tileInset: 4
     readonly property bool searching: query.activeFocus
-    readonly property bool menuOpen: libMenu.opened || stackPopup.opened
+    readonly property bool menuOpen: libMenu.opened || stackPopup.visible
     readonly property bool filtered: Object.keys(ui.st.filters).length>0
     readonly property bool busy: App.mediaModel.loading || App.scanBusy
     readonly property int totalCount: ui.st.stats.total || 0
     readonly property int matchedCount: ui.st.visible
     readonly property int stackCount: ui.st.stacks
     readonly property bool ready: !!ui.nav.root && !App.mediaModel.loading
+    readonly property bool browsing: !!ui.nav.root && !ui.viewing
+    readonly property string location: ui.nav.root || ""
+    onLocationChanged: if (arrival.ready && location && !ui.viewing) arrival.replay()
+    Reveal { id: arrival; shown: lib.browsing; enter: 410 }
+    Reveal { id: sidebar; shown: ui.o.sidebar && !!ui.nav.root; enter: 320 }
+    Reveal { id: start; shown: !ui.nav.root; enter: 430 }
     function openPhoto(mid) {
         const members=Studio.stackMembers(mid)
         const mode=settingsBridge.classification.opening
@@ -27,8 +33,16 @@ Item {
         anchors.centerIn:parent
         width:Math.min(720,lib.width-80);height:Math.min(480,lib.height-100)
         modal:true;focus:true
-        onOpened:Studio.overlay("stackPopup")
+        onAboutToShow:Studio.overlay("stackPopup")
         onClosed:Studio.overlay(ui.modal)
+        enter: Transition {
+            NumberAnimation { property:"opacity"; from:0; to:1; duration:135 }
+            NumberAnimation { property:"scale"; from:.87; to:1; duration:290; easing.type:Easing.OutBack; easing.overshoot:1.05 }
+        }
+        exit: Transition {
+            NumberAnimation { property:"opacity"; to:0; duration:125 }
+            NumberAnimation { property:"scale"; to:.94; duration:125; easing.type:Easing.InCubic }
+        }
         background:Rectangle {color:ui.panel;radius:14;border.color:ui.line}
         contentItem:GridView {
             clip:true;model:stackPopup.members;cellWidth:Math.floor(width/4);cellHeight:132
@@ -69,16 +83,28 @@ Item {
             GradientStop { position: 1; color: "transparent" }
         }
     }
-    StartPage { anchors.fill:parent; anchors.topMargin:36; visible:!ui.nav.root }
+    StartPage {
+        anchors.fill:parent; anchors.topMargin:36; visible:!ui.nav.root
+        opacity: start.phase(0, .7)
+        transform: Translate { y: 36 * (1 - start.value) }
+    }
     Side {
         id:side;y:36;width:lib.width<1130?212:234;height:parent.height-y
-        visible:ui.o.sidebar && !!ui.nav.root
+        visible: !!ui.nav.root && (sidebar.shown || sidebar.value > 0)
+        enabled: sidebar.shown
+        z: 1
+        x: -width * (1 - sidebar.value)
+        opacity: sidebar.phase(0, .78)
     }
     Item {
         id:work;visible:!!ui.nav.root
-        x:side.visible?side.width:0;y:36;width:parent.width-x;height:parent.height-y
+        x:sidebar.shown?side.width:0;y:36;width:parent.width-x;height:parent.height-y
+        // Reflow the grid only once, then move it as a unit.
+        transform: Translate { x: (sidebar.shown ? sidebar.value - 1 : sidebar.value) * side.width * .24 }
         Rectangle {
             id:head;width:parent.width;height:60;color:ui.panel
+            opacity: arrival.phase(0, .75)
+            transform: Translate { y: -18 * (1 - arrival.value) }
             Btn {x:ui.pageMargin;y:14;icon:"panel";tone:ui.muted;tip:ui.l("sidebar")+"   "+ui.o.keys.sidebar;onHit:ui.toggle("sidebar")}
             Btn {
                 id:up;x:ui.pageMargin+34;y:14;icon:"arrowup";glyph:16;visible:ui.nav.crumbs.length>1
@@ -133,7 +159,7 @@ Item {
                         icon:({review:"checklist",viewer:"image",undo:"arrowleft",settings:"settings",markDelete:"dismiss",selectAll:"selectall"})[modelData]
                         tip:(settingsBridge.dockActions.find(a=>a.id===modelData)||{}).label||""
                         enabled:action==="undo"?ui.st.undo:action==="settings"||lib.ready
-                        onHit:ui.run(action)
+                        onHit:action==="settings" ? ui.settings(0,this) : ui.run(action)
                     }
                 }
                 Btn {visible:head.width>940;icon:"arrowright";enabled:ui.st.redo;tip:ui.l("redo")+"   "+ui.o.keys.redo;onHit:ui.run("redo")}
@@ -155,7 +181,7 @@ Item {
                 Btn {icon:"pin";tip:ui.l("presets");onHit:ui.pop("presets",this)}
 
                 Rectangle {width:1;height:20;y:6;color:ui.line}
-                Btn {icon:"arrowupload";label:ui.l("export");solid:true;glyph:16;enabled:lib.ready&&!!ui.st.focus;tip:ui.l("export")+"   "+ui.o.keys.export;onHit:ui.pop("export")}
+                Btn {icon:"arrowupload";label:ui.l("export");solid:true;glyph:16;enabled:lib.ready&&!!ui.st.focus;tip:ui.l("export")+"   "+ui.o.keys.export;onHit:ui.pop("export",this)}
                 Btn {icon:"more";tip:ui.t("更多操作","More actions");onHit:ui.pop("more",this)}
             }
             Rectangle {y:parent.height-1;width:parent.width;height:1;color:ui.line}
@@ -183,7 +209,7 @@ Item {
             }
             Row {
                 id:chipActions;anchors.right:parent.right;anchors.rightMargin:ui.pageMargin;y:7
-                Btn {icon:"add";glyph:13;label:ui.l("save");tone:ui.blue;height:30;px:12;onHit:ui.pop("preset")}
+                Btn {icon:"add";glyph:13;label:ui.l("save");tone:ui.blue;height:30;px:12;onHit:ui.pop("preset",this)}
                 Btn {label:ui.l("reset");height:30;px:12;onHit:Studio.filter("reset","")}
             }
         }
@@ -194,6 +220,8 @@ Item {
         }
         Item {
             id:viewTools
+            opacity: arrival.phase(.08, .78)
+            transform: Translate { y: -12 * (1 - arrival.value) }
             x:ui.pageMargin;y:gridHeader.y+(gridHeader.visible?gridHeader.height:0);height:52;width:parent.width-2*x
             Row {
                 y:10;spacing:4
@@ -211,7 +239,7 @@ Item {
                     visible:lib.stackCount>0 && viewTools.width>875;icon:"stack";glyph:15
                     label:lib.stackCount+ui.t(" 组"," stacks");tone:ui.muted;px:12
                     tip:ui.t("双击封面查看组内照片，可在设置中关闭自动堆叠","Double-click a cover to browse the stack. Disable stacking in Settings.")
-                    onHit:ui.settings(1)
+                    onHit:ui.settings(1,this)
                 }
             }
             Row {
@@ -241,6 +269,8 @@ Item {
         }
         Item {
             id:viewport
+            opacity: arrival.phase(.08, .78)
+            transform: Translate { y: 24 * (1 - arrival.value) }
             readonly property int available: work.width-2*(ui.pageMargin-lib.tileInset)
             anchors.horizontalCenter:parent.horizontalCenter
             width:grid.cellWidth*grid.cols
@@ -349,6 +379,7 @@ Item {
         }
         SelectionBar {
             id:dock;objectName:"batchPill"
+            reveal: arrival.value
             backdrop:viewport
             captionPitch:grid.cellHeight
             captionOffset:grid.contentY-grid.originY+y-viewport.y

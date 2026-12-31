@@ -28,9 +28,16 @@ Item {
     property bool active: false
     // Zero retains the classic viewer's unrestricted fit.
     property string turns: "00000"
-    onTurnsChanged: if (active) Qt.callLater(reconcile)
+    onTurnsChanged: if (active) refreshGeometry.restart()
     property real pixelDensityLimit: 0
-    onPixelDensityLimitChanged: if (active) Qt.callLater(reconcile)
+    onPixelDensityLimitChanged: if (active) refreshGeometry.restart()
+    // The Studio loader can disappear in the same event as a size/rotation
+    // change. An owned timer drops the pending update along with this view.
+    Timer {
+        id: refreshGeometry
+        interval: 0
+        onTriggered: if (ring.active) ring.reconcile()
+    }
 
     // ring = 圆环粗选片；detail = 单张详细预览
     property string mode: "ring"

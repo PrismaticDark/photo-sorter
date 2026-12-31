@@ -66,14 +66,8 @@ Item {
     }
 
     opacity: root.enabled ? 1.0 : 0.52
-    scale: (pressed && root.enabled) ? 0.96 : 1.0
-    Behavior on scale {
-        NumberAnimation {
-            duration: Tokens.durFast
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Tokens.easeOut
-        }
-    }
+    PressMotion { id: compression; down: root.pressed; strength: Math.min(.085, 5 / Math.max(1, root.width)) }
+    scale: compression.scale
     Behavior on opacity {
         NumberAnimation { duration: Tokens.durFast; easing.type: Easing.OutCubic }
     }
@@ -128,6 +122,7 @@ Item {
 
     MouseArea {
         id: mouse
+        scale: 1 / root.scale
         anchors.fill: parent
         enabled: root.enabled
         hoverEnabled: true

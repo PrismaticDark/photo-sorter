@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 import "Words.js" as Words
 
@@ -35,7 +36,7 @@ Rectangle {
         y: 7
         icon: "tune"
         tip: ui.t("设置显示字段和顺序","Choose and reorder fields")
-        onHit: ui.settings(3)
+        onHit: ui.settings(3,this)
     }
     Rectangle { y: 45; width: parent.width; height: 1; color: ui.line }
     Flickable {
@@ -68,7 +69,9 @@ Rectangle {
                         height: 40
                         Ico {
                             width: 13; y: 14
-                            icon: section.expanded ? "chevrondown" : "chevronright"
+                            icon: "chevronright"
+                            rotation: section.expanded ? 90 : 0
+                            Behavior on rotation { NumberAnimation { duration: 240; easing.type: Easing.OutBack } }
                             tint: fold.containsMouse ? ui.blue : ui.muted
                         }
                         Txt {
@@ -92,7 +95,7 @@ Rectangle {
                             label: ui.l("manage")
                             tone: ui.blue
                             px: 12; height: 28
-                            onHit: ui.pop("tags")
+                            onHit: ui.pop("tags",this)
                         }
                     }
                     Column {
@@ -169,6 +172,8 @@ Rectangle {
                                 id: tagChip
                                 required property string modelData
                                 readonly property var tag: ui.o.tags[modelData] || {}
+                                PressMotion { id: tagPress; down: remove.pressed; strength: .055 }
+                                scale: tagPress.scale
                                 color: remove.containsMouse ? ui.hover : ui.tile
                                 width: Math.min(section.width,tagName.implicitWidth+49)
                                 height: 27; radius: 6

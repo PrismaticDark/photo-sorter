@@ -1,11 +1,12 @@
 import QtQuick
+import glass
 import QtQuick.Controls
 
 Item {
     id: menu
     implicitWidth: isMore ? 316 : 280
     implicitHeight: Math.min(overlay.height - 50, list.count * list.rowHeight + footer.height + 56)
-    readonly property string kind: ui.modal
+    readonly property string kind: overlay.kind
     readonly property bool isMore: kind === "more"
     readonly property bool presets: kind === "presets"
     readonly property bool sorting: kind === "sort"
@@ -86,6 +87,8 @@ Item {
             readonly property bool confirming: menu.presets && menu.removing === modelData
             readonly property bool allowed: menu.available(modelData)
             width: list.width - (list.contentHeight > list.height ? 9 : 0); height: list.rowHeight
+            PressMotion { id: entryPress; down: hover.pressed; strength: .03 }
+            scale: entryPress.scale
             radius: 7; color: selected ? ui.tint : hover.containsMouse || ListView.isCurrentItem ? ui.tile : "transparent"
             Ico {
                 x: 10; anchors.verticalCenter: parent.verticalCenter; width: 16

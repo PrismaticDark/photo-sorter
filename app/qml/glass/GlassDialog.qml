@@ -62,8 +62,8 @@ Item {
         root._closing = true
         maskAnim.to = 0
         dialogFadeAnim.to = 0
-        dialogScaleAnim.to = 0.96
-        dialogLiftAnim.to = 10
+        dialogScaleAnim.to = 0.91
+        dialogLiftAnim.to = 22
         maskAnim.restart()
         dialogFadeAnim.restart()
         dialogScaleAnim.restart()
@@ -140,8 +140,8 @@ Item {
         visible: false
         opacity: 0
         transformOrigin: Item.Center
-        scale: 0.96
-        property real lift: 10
+        scale: 0.91
+        property real lift: 22
 
         transform: Translate { y: dialog.lift }
 
@@ -153,6 +153,8 @@ Item {
         Column {
             enabled: !root._closing
             id: contentCol
+            opacity: Math.min(1, dialog.opacity * dialog.opacity * 1.12)
+            transform: Translate { y: dialog.lift * .45 }
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
@@ -230,9 +232,9 @@ Item {
         id: dialogScaleAnim
         target: dialog
         property: "scale"
-        duration: Tokens.durMed
+        duration: root._closing ? Tokens.durMed : Tokens.durReveal
         easing.type: Easing.BezierSpline
-        easing.bezierCurve: Tokens.easeOut
+        easing.bezierCurve: root._closing ? Tokens.easeExit : Tokens.easeBack
     }
     NumberAnimation {
         id: dialogLiftAnim

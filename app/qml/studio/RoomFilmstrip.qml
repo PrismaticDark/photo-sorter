@@ -57,7 +57,10 @@ Rectangle {
         boundsBehavior: Flickable.StopAtBounds
         orientation: ListView.Horizontal
         clip: true
-        cacheBuffer: 156
+        // Do not leave asynchronous delegates pending when the darkroom closes.
+        cacheBuffer: 0
+        displayMarginBeginning: 156
+        displayMarginEnd: 156
         model: strip.ids
         onModelChanged: Qt.callLater(strip.follow)
         onWidthChanged: Qt.callLater(strip.follow)

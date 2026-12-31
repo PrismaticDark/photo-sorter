@@ -12,6 +12,8 @@ Slider {
     handle: Rectangle {
         x: s.leftPadding+s.visualPosition*(s.availableWidth-width)
         y: (s.height-height)/2
+        scale: s.pressed ? 1.24 : s.hovered ? 1.09 : 1
+        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutBack } }
         width: 16; height: width; radius: 8; color: "white"; border.color: "#36000000"
     }
 }

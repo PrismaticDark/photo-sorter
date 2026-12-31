@@ -21,7 +21,9 @@ Item {
     property bool deletionOnly: false
 
     anchors.fill: parent
-    visible: false
+    Reveal { id: reviewMotion; shown: root.enabled; enter: 385; exit: 185 }
+    visible: enabled || reviewMotion.value > 0
+    opacity: reviewMotion.phase(0, .74)
 
     property var bridge: null
     property var plan: bridge ? bridge.plan : null
@@ -29,7 +31,11 @@ Item {
 
     property int step: bridge ? Number(bridge.confirmStep) : 0
     readonly property string confirmText: deleteInput.text
-    onStepChanged: if (step !== 3) deleteInput.clear()
+    Reveal { id: stepMotion; shown: root.showSteps; enter: 275 }
+    onStepChanged: {
+        if (step !== 3) deleteInput.clear()
+        if (stepMotion.ready && showSteps) stepMotion.replay()
+    }
     property bool busy: bridge ? Boolean(bridge.busy) : false
     readonly property string stage: bridge ? String(bridge.stage) : "idle"
     readonly property bool running: root.busy
@@ -284,24 +290,8 @@ Item {
         anchors.centerIn: parent
         width: Math.min(920, parent.width - Tokens.spaceXXL * 2)
         height: Math.min(680, parent.height - Tokens.spaceXXL * 2)
-        opacity: root.visible ? 1.0 : 0.0
-        scale: root.visible ? 1.0 : 0.965
-        transformOrigin: Item.Center
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Tokens.durMed
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Tokens.easeEmphasized
-            }
-        }
-        Behavior on scale {
-            NumberAnimation {
-                duration: Tokens.durMed
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Tokens.easeEmphasized
-            }
-        }
+        scale: .91 + .09 * reviewMotion.value
+        transform: Translate { y: 42 * (1 - reviewMotion.value) }
 
         GlassSurface {
             anchors.fill: parent
@@ -429,6 +419,8 @@ Item {
         // ============================================================ 清单区
         Item {
             id: body
+            opacity: reviewMotion.phase(.3, .9)
+            transform: Translate { y: 25 * (1 - reviewMotion.value) }
             anchors.top: stats.bottom
             anchors.topMargin: Tokens.spaceM
             anchors.left: parent.left
@@ -528,6 +520,8 @@ Item {
         // ============================================================ 底部
         Item {
             id: footer
+            opacity: reviewMotion.phase(.42, .96)
+            transform: Translate { y: 38 * (1 - reviewMotion.value) }
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -630,6 +624,8 @@ Item {
 
                 Column {
                     id: stepCol
+                    opacity: .15 + .85 * stepMotion.value
+                    transform: Translate { y: 18 * (1 - stepMotion.value) }
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter

@@ -2,12 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import glass
 
-LiquidCapsule {
+ActionDock {
     id:dock
     readonly property bool selected:ui.st.selected>0
     readonly property string currentFlag: selected ? (ui.st.selectedFlag || "") : (ui.cur.status || "")
     readonly property bool wide:width>935
     Row {
+        opacity: dock.inkIn
+        transform: Translate { x: 26 * (1 - dock.inkIn) }
         visible:dock.selected;x:12;y:12;spacing:4
         PillButton {icon:"dismiss";glyph:15;tip:ui.t("取消选择","Deselect")+"   Esc";onHit:Studio.select(0,0)}
         Txt {
@@ -21,6 +23,7 @@ LiquidCapsule {
     }
     Column {
         id: fileInfo
+        opacity: dock.inkIn
         layer.enabled: !!dock.liquidTexture
         layer.effect: LiquidInk { subject: fileInfo; host: dock; role: 0 }
         visible:!dock.selected;x:16;anchors.verticalCenter:parent.verticalCenter;width:Math.max(1,commands.x-x-8);spacing:2
@@ -36,6 +39,8 @@ LiquidCapsule {
     }
     Row {
         id:commands;anchors.right:parent.right;anchors.rightMargin:16;y:12;spacing:dock.wide?6:3
+        opacity: dock.inkIn
+        transform: Translate { x: -26 * (1 - dock.inkIn) }
         visible:!!ui.st.focus
         PillButton {
             icon:"eye";label:dock.wide?ui.t("打开","Open"):"";glyph:16
@@ -69,6 +74,7 @@ LiquidCapsule {
         PillButton {visible:ui.st.selected>1;icon:"compare";label:dock.wide?(ui.st.selected>4?ui.t("淘汰赛","Playoff"):ui.l("compare")):"";tip:ui.l("compare")+"   "+ui.o.keys.compare;onHit:ui.run("compare")}
     }
     PillButton {
+        opacity: dock.inkIn
         visible:ui.st.hiddenSelected>0&&!ui.st.selected&&!ui.st.focus
         anchors.verticalCenter:parent.verticalCenter;anchors.right:parent.right;anchors.rightMargin:16
         label:ui.t("取消全部选择","Deselect all");onHit:Studio.select(0,0)

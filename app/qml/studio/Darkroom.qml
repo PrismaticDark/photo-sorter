@@ -22,6 +22,12 @@ Item {
     readonly property bool menuOpen: liveMenu.opened
     readonly property bool stripVisible: film.visible
     property bool detail: false
+    // Only mode changes drive these transitions. Neither mid nor the viewer's
+    // frame index is an animation trigger.
+    readonly property string layoutMode: ui.v.mode + (detail ? "-detail" : "")
+    onLayoutModeChanged: if (chromeIn.ready && ui.viewing) chromeIn.replay()
+    Reveal { id: chromeIn; shown: room.chrome; enter: 395 }
+    Reveal { id: infoIn; shown: !room.ringMode && room.chrome && ui.o.info; enter: 340 }
     readonly property bool ringMode: single && !detail && !editing && !videoFile && !motion && !ui.playing
     onEditingChanged: if (editing) openDetail()
     function resetFit() {
@@ -115,6 +121,8 @@ Item {
 
     Rectangle {
         id: top
+        opacity: chromeIn.phase(0, .68)
+        transform: Translate { y: -24 * (1 - chromeIn.value) }
         y: 36; height: 50; width: parent.width
         color: ui.panel
         visible: room.chrome
@@ -199,7 +207,7 @@ Item {
             }
             Divider {}
             Btn { icon: "list"; tip: ui.t("按状态筛选并返回图库","Filter by flag and return to library"); onHit: ui.pop("selection",this) }
-            Btn { icon: "search"; tip: room.hint("palette"); onHit: ui.pop("palette") }
+            Btn { icon: "search"; tip: room.hint("palette"); onHit: ui.pop("palette",this) }
             Btn { icon: "film"; active: film.visible; tip: room.hint("film"); onHit: ui.toggle("strip") }
             Btn { icon: "panel"; active: !room.ringMode && ui.o.info; tip: room.hint("info"); onHit: ui.toggle("info") }
             Btn {
@@ -208,7 +216,7 @@ Item {
                 onHit: ui.run("full")
             }
             Divider {}
-            Btn { icon: "arrowupload"; label: ui.l("export"); tip: room.hint("export"); onHit: ui.pop("export") }
+            Btn { icon: "arrowupload"; label: ui.l("export"); tip: room.hint("export"); onHit: ui.pop("export",this) }
             Btn { icon: "more"; tip: ui.t("更多操作","More actions"); onHit: ui.pop("more",this) }
         }
     }
@@ -474,11 +482,12 @@ Item {
         model: room.single ? 2 : 0
         LiquidCapsule {
             id: arrow
+            transform: Translate { x: (arrow.index ? 1 : -1) * 44 * (1 - chromeIn.value) }
             required property int index
             backdrop: canvas
             visible: room.chrome
             enabled: index ? ui.v.index+1 < ui.st.visible : ui.v.index > 0
-            opacity: enabled ? 1 : .42
+            opacity: (enabled ? 1 : .42) * chromeIn.phase(.25, .89)
             width: 42; height: width
             x: index ? canvas.width-width-14 : 14
             y: canvas.y + Math.round((canvas.height-height)/2)
@@ -493,6 +502,8 @@ Item {
 
     RoomFilmstrip {
         id: film
+        opacity: chromeIn.phase(.2, .92)
+        transform: Translate { y: 34 * (1 - chromeIn.value) }
         y: shelf.y-height
         width: canvas.width
         visible: ui.o.strip && room.chrome && (!room.ringMode || ui.cur.stack > 1)
@@ -512,8 +523,9 @@ Item {
             GradientStop { position: 1; color: Qt.tint(canvas.color,Qt.alpha(ui.accent,.12)) }
         }
     }
-    LiquidCapsule {
+    ActionDock {
         id: bottom
+        reveal: chromeIn.value
         backdrop: shelf
         visible: room.chrome
         anchors.bottom: parent.bottom
@@ -528,6 +540,8 @@ Item {
         readonly property bool compact: width < 890
         Row {
             id: rating
+            opacity: bottom.inkIn
+            transform: Translate { x: 28 * (1 - bottom.inkIn) }
             x: bottom.twoRows ? (bottom.width-width)/2 : bottom.padding; y: 11; spacing: bottom.compact ? 2 : 5
             Stars {
                 y: (32-size)/2
@@ -549,7 +563,7 @@ Item {
                 tip: room.hint(active ? "clear" : "reject")
                 onHit: ui.run(active ? "clear" : "reject")
             }
-            PillButton { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags") }
+            PillButton { icon: "tag"; label: bottom.wide ? ui.l("tags") : ""; tip: room.hint("tags"); active: !!(ui.cur.tags || []).length; onHit: ui.pop("tags",this) }
             PillButton {
                 label: ui.t("撤销","Undo")
                 tip: room.hint("undo")
@@ -560,6 +574,8 @@ Item {
         }
         Row {
             id: tools
+            opacity: bottom.inkIn
+            transform: Translate { x: -28 * (1 - bottom.inkIn) }
             x: bottom.twoRows ? (bottom.width-width)/2 : bottom.width-width-bottom.padding
             y: bottom.twoRows ? 49 : 11; spacing: bottom.compact ? 2 : 5
             PillButton {
@@ -619,7 +635,10 @@ Item {
         width: room.narrow ? 264 : 300
         height: parent.height-y
         source: "Inspector.qml"
-        active: !room.ringMode && ui.o.info
+        active: infoIn.shown || infoIn.value > 0
+        enabled: infoIn.shown
+        opacity: infoIn.phase(.08, .82)
+        transform: Translate { x: inspector.width * (1 - infoIn.value) }
         visible: room.chrome
     }
     GlassMenu {

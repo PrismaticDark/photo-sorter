@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
 import viewer
+import glass
 Item {
     id:editor
-    property bool wall:ui.modal==="filters"
+    readonly property bool wall: overlay.kind === "filters"
     readonly property var defaults: ({ filter: "Original", light: 0, curve: [0,64,128,192,255], rotation: 0, crop: [0,0,1,1], angle: 0 })
     readonly property var original: Object.assign({}, defaults, ui.cur.edits || {})
     property var draft: Object.assign({}, original)
@@ -36,7 +37,6 @@ Item {
         if (!wall) set("angle", draft.angle)
         else filters.forceActiveFocus()
     }
-    Component.onDestruction: ui.draft = null
     Shortcut {
         sequence: "Ctrl+S"
         enabled: ui.modal === "edit" && !editor.confirming
@@ -128,6 +128,8 @@ Item {
     Rectangle {anchors.fill:parent;visible:wall;color:"#f50c0c10"}
     Card {
         id: wallCard
+        scale: .948 + .052 * overlay.progress
+        transform: Translate { y: 36 * (1 - overlay.progress) }
         visible: editor.wall
         width: parent.width-48; height: parent.height-70; x:24; y:46
         readonly property string chosen: filters.model[filters.currentIndex] || "Original"
@@ -163,6 +165,8 @@ Item {
         }
         GridView {
             id: filters
+            opacity: motion.phase(.33, .92)
+            transform: Translate { x: 38 * (1 - overlay.progress) }
             objectName: "lookGrid"
             x:preview.x+preview.width+12; y:preview.y; width:parent.width-x-12; height:preview.height
             clip:true; boundsBehavior:Flickable.StopAtBounds
@@ -186,6 +190,8 @@ Item {
                 readonly property bool current: GridView.isCurrentItem
                 width:GridView.view.cellWidth-8; height:GridView.view.cellHeight-8
                 color:current||hover.containsMouse?ui.tint:ui.tile; radius:10
+                PressMotion { id: lookPress; down: hover.pressed; strength: .04 }
+                scale: lookPress.scale
                 border.width:current?2:0; border.color:ui.blue
                 Image {
                     x:6; y:6; width:parent.width-12; height:parent.height-36
@@ -206,6 +212,8 @@ Item {
         Rectangle {
             x:18; y:parent.height-51; width:154; height:34; radius:8
             color:compareMouse.pressed?ui.tint:ui.tile
+            PressMotion { id: comparePress; down: compareMouse.pressed; strength: .045 }
+            scale: comparePress.scale
             Txt {anchors.centerIn:parent;text:ui.t("按住对比无滤镜效果","Hold for no filter")}
             MouseArea {id:compareMouse;anchors.fill:parent;cursorShape:Qt.PointingHandCursor}
         }
@@ -224,6 +232,7 @@ Item {
     Rectangle {
         visible: !editor.wall
         y: 36; height: 50; width: parent.width - 300; color: ui.panel
+        transform: Translate { y: -22 * (1 - overlay.progress) }
         Txt {
             x: 20; height: parent.height; width: parent.width - toolbar.width - x - 22
             text: ui.cur.name || ""; font.bold: true; elide: Text.ElideMiddle
@@ -256,6 +265,7 @@ Item {
     Rectangle {
         visible: !editor.wall; enabled: !editor.confirming
         width: 300; height: parent.height; anchors.right: parent.right; color: ui.panel
+        transform: Translate { x: 300 * (1 - overlay.progress) }
         Rectangle { width: 1; height: parent.height; color: ui.line }
         Txt { x: 18; y: 17; text: ui.l("edit"); font.bold: true; font.pixelSize: 16 }
         Btn { x: 252; y: 12; icon: "dismiss"; tip: ui.t("关闭", "Close") + "  Esc"; onHit: editor.requestClose() }
@@ -266,6 +276,8 @@ Item {
             ScrollBar.vertical: ScrollBar {}
             Column {
                 id: controls
+                opacity: motion.phase(.32, .95)
+                transform: Translate { y: 32 * (1 - overlay.progress) }
                 width: 264; spacing: 6
                 Repeater {
                     model: ["light", "angle"]
@@ -370,10 +382,15 @@ Item {
         }
     }
     Rectangle {
-        anchors.fill: parent; visible: editor.confirming; color: "#8805080e"
+        Reveal { id: confirmIn; shown: editor.confirming; enter: 300 }
+        anchors.fill: parent; visible: editor.confirming || confirmIn.value > 0; color: "#8805080e"
+        enabled: editor.confirming
+        opacity: confirmIn.phase(0, .82)
         MouseArea { anchors.fill: parent }
         Card {
             anchors.centerIn: parent; width: 460; height: 166
+            scale: .9 + .1 * confirmIn.value
+            transform: Translate { y: 24 * (1 - confirmIn.value) }
             Txt {
                 x: 20; y: 20; font.bold: true; font.pixelSize: 17
                 text: ui.t("保存本次调整？", "Save your changes?")

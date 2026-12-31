@@ -20,7 +20,9 @@ ApplicationWindow {
     readonly property var v: Studio.view
     readonly property var nav: Studio.nav
     readonly property bool viewing: v.mode!=="grid"
-    readonly property bool dark: (viewing && modal!=="settings") || (o.theme===0 ? o.systemDark : o.theme===2)
+    readonly property bool settingsVisible: modal === "settings" ||
+        (!modal && overlayLoader.item !== null && overlayLoader.item.kind === "settings")
+    readonly property bool dark: (viewing && !settingsVisible) || (o.theme===0 ? o.systemDark : o.theme===2)
     readonly property color ink: dark ? "#f2f4f8" : "#182235"
     readonly property color muted: dark ? "#adb7c7" : "#596880"
     readonly property color accent: Tokens.theme.accent
@@ -59,6 +61,9 @@ ApplicationWindow {
     function opt(k,val){Studio.option(k,val)}
     function toggle(k){opt(k,!o[k])}
     property var menuAnchor: null
+    // Compile the overlay's QML in the background without constructing hidden
+    // settings panels or binding them to the photo model.
+    readonly property Component overlayTemplate: Qt.createComponent("Overlay.qml", Component.Asynchronous)
     function focusStage(){stage.forceActiveFocus()}
     function pop(k,anchor){
         menuAnchor=anchor ? anchor.mapToItem(stage,0,0,anchor.width,anchor.height) : null
@@ -84,10 +89,9 @@ ApplicationWindow {
     function showGradedPhoto() {
         if (room.item && v.mode==="single") room.item.openDetail()
     }
-    function settings(n){page=n; pop("settings")}
+    function settings(n,anchor){page=n; pop("settings",anchor)}
     function leaveOverlay(){pop(""); stage.forceActiveFocus()}
-    // 快速指令统一由窗口上下文执行：指令面板会随 leaveOverlay() 被销毁，
-    // 不能在面板自己的函数里先关闭再继续执行，否则后续调用全部失效。
+    // 快速指令由窗口执行，面板切换时原来的上下文可能已销毁。
     function runCommand(key){
         let i=key.indexOf(":")
         if(i<0){run(key);return}
@@ -207,7 +211,19 @@ ApplicationWindow {
         default:pop(k)
         }
     }
-    onModalChanged: Studio.overlay(modal)
+    onModalChanged: {
+        Studio.overlay(modal)
+        if (modal !== "edit") draft = null
+        if (!modal || modal === "review") {
+            if (overlayLoader.item) overlayLoader.item.dismiss()
+        } else {
+            // Freeze the old panel's identity through its exit. A new command always
+            // gets fresh content, even when it interrupts the previous animation.
+            overlayLoader.active = false
+            overlayLoader.setSource("Overlay.qml", {kind: modal, anchor: menuAnchor})
+            overlayLoader.active = true
+        }
+    }
     onViewingChanged: {playing=false;stage.forceActiveFocus();App.activeScreen=viewing?"viewer":"canvas"}
     Connections {
         target: Studio
@@ -233,9 +249,23 @@ ApplicationWindow {
             Loader {id: room; anchors.fill: parent; source:"Darkroom.qml"; active: ui.viewing}
             TitleBar {}
         }
-        Loader {id:overlayLoader;anchors.fill:parent;active:!!ui.modal&&ui.modal!=="review";source:"Overlay.qml"}
+        Loader {
+            id: overlayLoader
+            anchors.fill: parent
+            active: false
+            focus: active && !!ui.modal && ui.modal !== "review"
+            enabled: active && !!ui.modal && ui.modal !== "review"
+        }
+        Connections {
+            target: overlayLoader.item
+            function onDismissed() { overlayLoader.active = false }
+        }
         Rectangle {
-            z:100;visible:fade.running;anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-128
+            Reveal { id: noticeIn; shown: fade.running; enter: 285 }
+            z:100;visible:fade.running || noticeIn.value > 0;anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-128
+            opacity: noticeIn.phase(0, .76)
+            scale: .92 + .08 * noticeIn.value
+            transform: Translate { y: 21 * (1 - noticeIn.value) }
             color:"#ed212126";radius:13;width:notice.width+36;height:notice.height+20
             Txt {id:notice;anchors.centerIn:parent;width:Math.min(implicitWidth,stage.width-80);wrapMode:Text.Wrap;color:"white"}
             Timer{id:fade;interval:3200}
@@ -253,7 +283,8 @@ ApplicationWindow {
         }
     }
     ReviewDialog {
-        id:review;deletionOnly:!ui.categoryReview;bridge:processBridge;visible:ui.modal==="review";enabled:visible
+        id:review;deletionOnly:!ui.categoryReview;bridge:processBridge
+        enabled:ui.modal==="review"
         onClosed:{
             processBridge.setReviewVisible(false)
             if(ui.categoryReview)Studio.reviewScope(false)

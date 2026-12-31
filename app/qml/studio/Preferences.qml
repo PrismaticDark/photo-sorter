@@ -11,7 +11,22 @@ Item {
     implicitHeight: 752
     readonly property var pages: ui.settingsPages
     readonly property int page: ui.page
+    readonly property var order: [0,1,2,3,9,4,5,6,7,8]
+    readonly property int rowIndex: order.indexOf(page)
+    property int previousRow: -1
+    property int direction: 1
+    Glass.Reveal { id: sectionMotion; enter: 305 }
+    readonly property real pageIn: Math.min(sectionMotion.value, motion.phase(.58, .99))
     readonly property int extraSection: [0,4,-1,-1,1,-1,-1,3,5,2][page] ?? -1
+    // General has a long page before the embedded controls. Avoid constructing
+    // those during its entrance, but expose them immediately on other tabs.
+    property bool extrasReady: false
+    Connections {
+        target: overlay
+        function onProgressChanged() {
+            if (overlay.progress === 1) prefs.extrasReady = true
+        }
+    }
     property string expanded: ""
     property string confirmAction: ""
     function changePage() {
@@ -19,8 +34,17 @@ Item {
         confirmAction = ""
         Studio.bind("")
     }
-    onPageChanged: Qt.callLater(changePage)
-    Component.onCompleted: forceActiveFocus()
+    onRowIndexChanged: {
+        if (previousRow < 0) return
+        direction = rowIndex > previousRow ? 1 : -1
+        previousRow = rowIndex
+        sectionMotion.replay()
+        Qt.callLater(changePage)
+    }
+    Component.onCompleted: {
+        previousRow = rowIndex
+        if (ui.modal === "settings") forceActiveFocus()
+    }
     component Heading: Txt {
         x: 0; width: scroll.width; height: Math.max(36, implicitHeight + 16)
         color: ui.ink; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; elide: Text.ElideNone
@@ -48,9 +72,11 @@ Item {
         }
         Rectangle {
             x: sw.value ? 17 : 2; y: 2; width: 17; height: 17; radius: 9; color: "white"
-            Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            Behavior on x { NumberAnimation { duration: 245; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
+            scale: togglePress.scale
         }
-        MouseArea { anchors.fill: parent; anchors.margins: -5; cursorShape: Qt.PointingHandCursor; onClicked: sw.hit() }
+        Glass.PressMotion { id: togglePress; down: knob.pressed; strength: .17 }
+        MouseArea { id: knob; anchors.fill: parent; anchors.margins: -5; cursorShape: Qt.PointingHandCursor; onClicked: sw.hit() }
     }
     component Choice: Rectangle {
         id: choiceGroup
@@ -121,24 +147,42 @@ Item {
     }
     Rectangle {
         x:22;y:22;width:32;height:32;radius:10;color:ui.tint
-        Ico {anchors.centerIn:parent;icon:"settings";width:19;tint:ui.blue}
+        Ico {
+            anchors.centerIn:parent;icon:"settings";width:19;tint:ui.blue
+            rotation: -95 * (1 - motion.phase(.38, 1))
+        }
     }
     Txt { x: 65; height: 76; text: ui.l("settings"); font.bold: true; font.pixelSize: 19 }
+    // One travelling selection instead of separate flashes on the two rows.
+    Rectangle {
+        id: indicator
+        objectName: "settingsIndicator"
+        x: 13; width: 180; height: 40; radius: 10; color: ui.tint
+        y: 82 + prefs.rowIndex * 44 + (prefs.rowIndex >= 5 ? 16 : 0) + (prefs.rowIndex >= 9 ? 16 : 0)
+        Behavior on y { NumberAnimation { duration: 265; easing.type: Easing.OutBack; easing.overshoot: .62 } }
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter; width: 3; radius: 1.5; color: ui.blue
+            height: 18 + 14 * Math.sin(Math.PI * sectionMotion.value)
+        }
+    }
     Column {
         x: 13; y: 82; spacing: 4
         Repeater {
-            model: [0,1,2,3,9,4,5,6,7,8]
+            model: prefs.order
             Item {
                 id: pageRow
                 required property int index
                 required property int modelData
                 readonly property bool current: modelData === prefs.page
+                readonly property real appear: motion.phase(.34 + index * .044, .79 + index * .023)
+                opacity: appear
+                transform: Translate { x: -16 * (1 - pageRow.appear) }
                 width: 180; height: index === 5 || index === 9 ? 56 : 40
                 Rectangle { y: 4; height: 1; width: parent.width - 18; x: 9; visible: pageRow.height > 40; color: ui.line }
                 Btn {
                     anchors.bottom: parent.bottom; width: parent.width; height: 40; radius: 10
                     active: pageRow.current
-                    Rectangle {visible:pageRow.current;x:0;y:11;height:18;width:3;radius:1.5;color:ui.blue}
+                    color: "transparent"
                     Accessible.name: ui.l(prefs.pages[pageRow.modelData])
                     onHit: ui.page = pageRow.modelData
                     Ico {
@@ -156,7 +200,11 @@ Item {
         }
     }
     Rectangle { x: 206; y: 1; width: 1; height: parent.height - 2; color: ui.line }
-    Txt { x: 235; height: 76; text: ui.l(pages[page]); font.bold: true; font.pixelSize: 21 }
+    Txt {
+        x: 235; height: 76; text: ui.l(pages[page]); font.bold: true; font.pixelSize: 21
+        opacity: .35 + .65 * prefs.pageIn
+        transform: Translate { y: prefs.direction * 12 * (1 - prefs.pageIn) }
+    }
     Txt {
         anchors.right: parent.right; anchors.rightMargin: 76; height: 76; color: ui.muted
         font.pixelSize: 12; text: ui.t("更改自动保存", "Changes save automatically")
@@ -176,6 +224,11 @@ Item {
         Column {
             id: content
             width: parent.width; spacing: 4
+            opacity: .12 + .88 * prefs.pageIn
+            transform: Translate {
+                x: 16 * (1 - prefs.pageIn)
+                y: prefs.direction * 24 * (1 - prefs.pageIn)
+            }
             Column {
                 visible:prefs.page===0;spacing:5
                 width: scroll.width
@@ -529,7 +582,7 @@ Item {
                         8:ui.t("配置与重置","Reset options")})[prefs.page] || ""
             }
             Loader {
-                active: prefs.extraSection >= 0
+                active: prefs.extraSection >= 0 && (prefs.extrasReady || prefs.page !== 0)
                 visible: active
                 width: scroll.width
                 sourceComponent: Component {

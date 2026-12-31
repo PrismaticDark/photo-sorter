@@ -20,7 +20,7 @@ Rectangle {
     Keys.onPressed: e=>{
         if([Qt.Key_Space,Qt.Key_Return,Qt.Key_Enter].includes(e.key)){
             e.accepted=true
-            if(!e.isAutoRepeat)b.hit()
+            if(!e.isAutoRepeat){ press.pulse(); b.hit() }
         }
     }
     signal hit()
@@ -30,6 +30,13 @@ Rectangle {
     radius: Math.min(height/2,chip ? 12 : 8)
     color: solid ? ui.solidBlue : active ? (capsule ? Qt.alpha(ui.blue,.17) : ui.tint) : mouse.containsMouse ? (capsule ? Qt.alpha(ui.blue,.09) : ui.hover) : "transparent"
     opacity: enabled ? 1 : 0.49
+    Behavior on opacity { NumberAnimation { duration: 135; easing.type: Easing.OutCubic } }
+    PressMotion {
+        id: press
+        down: mouse.pressed
+        strength: Math.min(.105, 4.8 / Math.max(1, b.width))
+    }
+    scale: press.scale
     Rectangle {
         anchors.fill:parent;radius:b.radius;color:"transparent";border.color:ui.blue;border.width:2
         visible:b.activeFocus
@@ -40,8 +47,10 @@ Rectangle {
         anchors.fill:parent
         radius:b.radius
         color:ui.dark ? "#20ffffff" : "#1206346b"
-        opacity: mouse.pressed ? 1 : mouse.containsMouse ? 0.48 : 0
-        Behavior on opacity { NumberAnimation {duration:120} }
+        property real glow: mouse.containsMouse ? .48 : 0
+        Behavior on glow { NumberAnimation {duration:145; easing.type:Easing.OutCubic} }
+        opacity: Math.max(glow, press.depth)
+        scale: .86 + .14 * Math.min(1, opacity * 2.1)
     }
     Row {
         id: line
@@ -52,24 +61,19 @@ Rectangle {
             role: b.gold ? 4 : Qt.colorEqual(b.tone,ui.success) ? 1
                 : Qt.colorEqual(b.tone,ui.danger) ? 2 : b.active ? 3 : 0
         }
-        scale: mouse.pressed ? 0.975 : 1
-        Behavior on scale {
-            NumberAnimation {
-                duration: mouse.pressed ? 65 : 125
-                easing.type: Easing.OutCubic
-            }
-        }
+        scale: 1 - press.depth * .035
         spacing: 6
         anchors.centerIn: parent
         Ico { visible: !!b.icon; icon: b.icon; tint: b.tone; width: b.glyph; anchors.verticalCenter: parent.verticalCenter }
         Txt { id:caption; text: b.label; width: Math.min(implicitWidth, Math.max(0,b.width-8-(b.icon?b.glyph+5:0))); visible: !!text; font.pixelSize: b.px; font.bold: b.bold; color: b.tone; anchors.verticalCenter: parent.verticalCenter }
     }
     MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+        scale: 1 / b.scale
         onClicked:{ if(!ui.modal)ui.focusStage(); b.hit() } }
     ToolTip.visible: !!tip && mouse.containsMouse && !mouse.pressed
     ToolTip.text: tip
     ToolTip.delay: 450
     Accessible.name: label || tip
     Accessible.role: Accessible.Button
-    Accessible.onPressAction: if(enabled)hit()
+    Accessible.onPressAction: if(enabled){ press.pulse(); hit() }
 }

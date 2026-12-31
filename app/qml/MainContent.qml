@@ -604,17 +604,6 @@ Item {
         z: 50
         bridge: processBridge
         enabled: root.screen === "review"
-        visible: root.screen === "review" || opacity > 0.01
-        opacity: root.screen === "review" ? 1.0 : 0.0
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Tokens.durMed
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Tokens.easeEmphasized
-            }
-        }
-
         onClosed: root.closeReview()
     }
 
