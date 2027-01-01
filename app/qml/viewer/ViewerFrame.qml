@@ -264,6 +264,10 @@ Item {
         anchors.fill: parent
         visible: root.isVideo
         opacity: root.contentOpacity
+        onVisibleChanged: if (typeof viewerBridge !== "undefined" && viewerBridge)
+            viewerBridge.setVideoDisplayed(visible && root.active)
+        Component.onDestruction: if (typeof viewerBridge !== "undefined" && viewerBridge)
+            viewerBridge.setVideoDisplayed(false)
 
         MediaPlayer {
             id: player
@@ -281,6 +285,13 @@ Item {
             id: videoOut
             anchors.fill: parent
             fillMode: VideoOutput.PreserveAspectFit
+        }
+        HdrBadge {
+            video: videoOut
+            active: root.isVideo && typeof viewerBridge !== "undefined" && viewerBridge !== null
+                    && String(viewerBridge.videoHdr || "") !== ""
+            trigger: (typeof viewerBridge !== "undefined" && viewerBridge)
+                     ? viewerBridge.currentMediaId : 0
         }
 
         MouseArea {
@@ -434,7 +445,11 @@ Item {
         }
     }
 
-    onActiveChanged: syncPlayback()
+    onActiveChanged: {
+        syncPlayback()
+        if (typeof viewerBridge !== "undefined" && viewerBridge)
+            viewerBridge.setVideoDisplayed(root.isVideo && root.active)
+    }
     onIsVideoChanged: syncPlayback()
     onVideoSourceChanged: syncPlayback()
     Component.onDestruction: player.stop()

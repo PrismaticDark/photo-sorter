@@ -31,6 +31,13 @@ from PySide6.QtWidgets import QApplication
 ROOT = Path(__file__).resolve().parent
 QML_DIR = ROOT / "app" / "qml"
 
+# Qt 6.12 的视频 HDR 自动切换开关（必须在创建 QApplication / 播放视频前设置）：
+# 默认关闭时 VideoOutput 永远保持 SDR 交换链，PQ/HLG 视频只能走 SDR 处理；
+# 设为 1 后，HDR 视频帧（maxLuminance > 100nits）会按需把窗口交换链切到
+# scRGB HDR（显示器开启 HDR 时），SDR 显示器上则由 Qt 着色器按 100nits 做
+# 色调映射。用户显式设置 0 时尊重用户选择。
+os.environ.setdefault("QT_MEDIA_AUTO_HDR", "1")
+
 
 def _setup_paths() -> None:
     for path in (str(ROOT), str(QML_DIR)):

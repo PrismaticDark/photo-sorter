@@ -53,6 +53,7 @@ from PySide6.QtQuick import QQuickImageProvider
 from app.core.decoder import (RAW_DECODE_VARIANT, decode_image, decode_video_frame,
                              is_animated_image)
 from app.core.engine import Priority, get_engine
+from app.core import video_hdr
 from app.core.marks import encode_fav, is_fav, parse_fav
 
 # ------------------------------------------------------------------ 常量
@@ -96,6 +97,8 @@ CURRENT_DECODE_THREADS = 2
 PREFETCH_THREADS = 2
 #: 翻页后保持安静的时长（秒）：缩短到几乎立即开始预取，停手即补全前后邻图
 PREFETCH_QUIET_SECONDS = 0.05
+#: 视频画面显示期间在引擎泳道上登记的闸门 owner（与滚动松闸互不覆盖）
+VIDEO_HOLD_OWNER = "viewer-video"
 #: 连续输入采用稳定节拍：最小间隔压到一帧，连翻吃满输入节奏（约 60 张/秒上限）。
 NAV_MIN_INTERVAL = 0.016
 NAV_INTERVAL_CEIL = 0.120
@@ -379,6 +382,10 @@ class ViewerBridge(QObject):
     metadataChanged = Signal()
     positionSaved = Signal()
     orderChanged = Signal()
+    #: 当前视频的 HDR 标签变化（"PQ"/"HLG"/"Dolby Vision"/""）
+    videoHdrChanged = Signal()
+    #: 后台线程探测完当前视频 HDR 特性后回到主线程（path, generation, label）
+    videoHdrProbed = Signal(str, int, str)
     _order = None
     _reverse = None
 
@@ -415,6 +422,18 @@ class ViewerBridge(QObject):
         #: current 属性缓存：QML 一次切换里会多次读 bridge.current，
         #: 每次重新拼 dict 太浪费；在 currentUpdated 发出前统一失效。
         self._current_cache: dict | None = None
+        #: 当前视频的 HDR 标签与正在探测的路径（仅当前项为视频时非空）
+        self._video_hdr = ""
+        self._hdr_path = ""
+        #: QML 视频画面当前是否真的在显示（决定是否压住后台引擎泳道）
+        self._video_displayed = False
+        # 画面确认显示后才延迟探测 HDR：避免起播瞬间再拉起一个 ffprobe 子进程
+        # 与 4K 高码率视频抢 CPU / 磁盘 IO（HDR 标仍会在半秒左右出现）
+        self._hdr_timer = QTimer(self)
+        self._hdr_timer.setSingleShot(True)
+        self._hdr_timer.setInterval(320)
+        self._hdr_timer.timeout.connect(self._run_video_hdr_probe)
+        self.videoHdrProbed.connect(self._on_video_hdr_probed)
         #: 会话代际：切换文件夹时递增，用于丢弃上一文件夹未完成的解码结果，
         #: 避免 mediaId 复用导致的串图（见 clearSession）。
         self._generation = 0
@@ -682,6 +701,133 @@ class ViewerBridge(QObject):
             return ""
         return QUrl.fromLocalFile(path).toString()
 
+    # -- 视频：HDR 探测 / 播放闸门 -----------------------------------------
+
+    def _set_video_hdr(self, value: str) -> None:
+        value = str(value or "")
+        if value == self._video_hdr:
+            return
+        self._video_hdr = value
+        self.videoHdrChanged.emit()
+
+    def _prepare_video_meta(self, item: dict | None) -> None:
+        """切换当前项后：重置/异步探测当前视频的 HDR 标签，并维护播放闸门。"""
+        kind = str(item.get("kind", "")) if item else ""
+        path = str(item.get("path", "")) if item else ""
+        if kind != "video" or not path:
+            self._hdr_timer.stop()
+            self._hdr_path = ""
+            self._set_video_hdr("")
+            self._video_displayed = False
+            self._release_video_hold()
+            return
+        self._hdr_timer.stop()
+        self._hdr_path = path
+        hit = video_hdr.cached(path)
+        if hit is not None:
+            self._set_video_hdr(hit)
+            return
+        self._set_video_hdr("")
+        # 画面已经在显示（如 HDR→非缓存视频切换）才排延迟探测；否则等 QML
+        # 调 setVideoDisplayed(True) 后再开始计时。
+        if self._video_displayed:
+            self._hdr_timer.start()
+
+    def _spawn_video_hdr_probe(self, path: str) -> None:
+        generation = self._generation
+
+        def _work(p=path, gen=generation):
+            try:
+                label = video_hdr.probe(p)
+            except Exception:
+                label = ""
+            try:
+                self.videoHdrProbed.emit(str(p), int(gen), str(label))
+            except Exception:
+                pass
+
+        try:
+            threading.Thread(target=_work, name="viewer-video-hdr",
+                             daemon=True).start()
+        except Exception:
+            pass
+
+    @Slot()
+    def _run_video_hdr_probe(self) -> None:
+        path = self._hdr_path
+        if not path or not self._video_displayed:
+            return
+        item = self._item(self._index)
+        if not item or str(item.get("kind", "")) != "video":
+            return
+        if str(item.get("path", "")) != path:
+            return
+        hit = video_hdr.cached(path)
+        if hit is not None:
+            self._set_video_hdr(hit)
+            return
+        self._spawn_video_hdr_probe(path)
+
+    @Slot(str, int, str)
+    def _on_video_hdr_probed(self, path: str, generation: int, label: str) -> None:
+        if int(generation) != int(self._generation):
+            return
+        if str(path) != self._hdr_path:
+            return
+        item = self._item(self._index)
+        if not item or str(item.get("kind", "")) != "video":
+            return
+        if str(item.get("path", "")) != str(path):
+            return
+        self._set_video_hdr(label)
+
+    def _apply_video_hold(self) -> None:
+        """视频画面显示期间：P2 预取 / P3 探测挂起，P1 缩略图限 1 路。"""
+        try:
+            self._engine.hold_lane(Priority.VIEWPORT, VIDEO_HOLD_OWNER,
+                                   paused=False, limit=1)
+            self._engine.hold_lane(Priority.PREFETCH, VIDEO_HOLD_OWNER,
+                                   paused=True)
+            self._engine.hold_lane(Priority.BACKGROUND, VIDEO_HOLD_OWNER,
+                                   paused=True)
+        except Exception:
+            pass
+
+    def _release_video_hold(self) -> None:
+        try:
+            for lane in (Priority.VIEWPORT, Priority.PREFETCH,
+                         Priority.BACKGROUND):
+                self._engine.release_lane(lane, VIDEO_HOLD_OWNER)
+        except Exception:
+            pass
+
+    @Slot(bool)
+    def setVideoDisplayed(self, displayed: bool) -> None:  # noqa: N802
+        """QML → 桥接：屏幕上是否真的在显示视频画面（播放器已可见）。
+
+        显示时把后台缩略图 / 预取 / 探测压下去，把 CPU 与 GPU 让给 4K60
+        高码率视频；画面收起（切到图片 / 对比模式 / 离开查看器）后恢复，
+        并补解一次当前视频封面供静态画面使用。重复调用幂等。
+        """
+        displayed = bool(displayed)
+        if displayed:
+            self._video_displayed = True
+            self._apply_video_hold()
+            if self._hdr_path and self._video_hdr == "" \
+                    and not self._hdr_timer.isActive() \
+                    and video_hdr.cached(self._hdr_path) is None:
+                self._hdr_timer.start()
+            return
+        was = self._video_displayed
+        self._video_displayed = False
+        self._hdr_timer.stop()
+        self._release_video_hold()
+        if not was or self._index < 0:
+            return
+        item = self._item(self._index)
+        if item and str(item.get("kind", "")) == "video":
+            self._decode_index(self._index, prefetch=False)
+
     def _get_animation_source(self) -> str:
         """当前项若是 GIF / 动态 WebP / APNG，返回文件 URL 供 QML 的 AnimatedImage 播放。
 
@@ -725,6 +871,7 @@ class ViewerBridge(QObject):
     qualityScale = Property(float, _get_quality_scale, notify=qualityChanged)
     loading = Property(bool, _get_loading, notify=loadingChanged)
     videoSource = Property(str, _get_video_source, notify=currentUpdated)
+    videoHdr = Property(str, lambda self: self._video_hdr, notify=videoHdrChanged)
     animationSource = Property(str, _get_animation_source, notify=currentUpdated)
     errorText = Property(str, _get_error_text, notify=errorChanged)
     undoDepth = Property(int, _get_undo_depth, notify=undoChanged)
@@ -800,6 +947,7 @@ class ViewerBridge(QObject):
         if self._session and new_item:
             self._session.remember(new_item["path"])
             self.positionSaved.emit()
+        self._prepare_video_meta(new_item)
         self.currentChanged.emit(idx)
         self._emit_current_updated()
         self._notify_large(idx)
@@ -1112,6 +1260,12 @@ class ViewerBridge(QObject):
         self._burst = 0
         self._ahead_timer.stop()
         self._generation += 1
+        # 视频 HDR 标签 / 播放闸门随会话一起复位，避免切目录后残留上一目录状态
+        self._hdr_timer.stop()
+        self._hdr_path = ""
+        self._video_displayed = False
+        self._release_video_hold()
+        self._set_video_hdr("")
         # 引擎通道代际同步 +1：旧会话还在排队的解码 / 预取任务出队即丢弃
         try:
             self._engine.bump_generation(self._channel)
@@ -1843,6 +1997,11 @@ class ViewerBridge(QObject):
         path = str(item.get("path", ""))
         kind = str(item.get("kind", "image"))
         if media_id <= 0 or not path:
+            return
+        if kind == "video" and not prefetch and self._video_displayed:
+            # 当前视频已交给 QML MediaPlayer（硬解）显示：不再用 OpenCV 软解
+            # 首帧，避免 4K60 高码率视频起播瞬间被软解抢走 CPU。
+            self._set_loading(False)
             return
         edge = self._target_edge(index, item)
         # _desired_edge 是请求时记下的边长；元数据可能那时还没到（未夹取），

@@ -1044,6 +1044,8 @@ Item {
         visible: ring.isVideo && ring.active && ring.currentVideoSource !== ""
                  && ring.detailMix > 0.02
         opacity: Math.min(1.0, ring.detailMix * 1.25)
+        // 视频画面真正显示时才让引擎压住后台泳道（退回圆环 / 切走时恢复）
+        onVisibleChanged: if (ring.bridge) ring.bridge.setVideoDisplayed(visible)
 
         MediaPlayer {
             id: player
@@ -1075,6 +1077,15 @@ Item {
             anchors.fill: parent
             fillMode: VideoOutput.PreserveAspectFit
         }
+        HdrBadge {
+            id: hdrBadge
+            video: videoOut
+            active: ring.isVideo && ring.active && ring.currentVideoSource !== ""
+                    && ring.detailMix > 0.02
+                    && String(ring.bridge ? ring.bridge.videoHdr : "") !== ""
+            trigger: ring.currentIndex
+        }
+        Component.onDestruction: if (ring.bridge) ring.bridge.setVideoDisplayed(false)
 
         MouseArea {
             anchors.fill: parent

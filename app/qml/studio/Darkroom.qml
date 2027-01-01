@@ -425,6 +425,16 @@ Item {
             id: video
             anchors.fill: parent
             visible: !!movie.source.toString() && movie.error === MediaPlayer.NoError
+            // 视频画面真正显示时才让引擎压住后台泳道（对比模式 / 切走后恢复）
+            onVisibleChanged: viewerBridge.setVideoDisplayed(visible)
+            Component.onDestruction: viewerBridge.setVideoDisplayed(false)
+        }
+        HdrBadge {
+            id: hdrBadge
+            video: video
+            active: room.single && room.motion === "" && viewerBridge.videoSource !== ""
+                    && viewerBridge.videoHdr !== ""
+            trigger: viewerBridge.currentMediaId
         }
         MediaPlayer {
             id: movie

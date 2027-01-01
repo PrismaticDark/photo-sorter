@@ -25,6 +25,8 @@ GUI 主线程与 ``QSGRenderThread`` 只能抢时间片 —— 表现就是切�
   任务内还可以通过 ``task.stale()`` 在耗时步骤之间主动自检。
 * **泳道闸门**：``set_lane_paused`` / ``set_lane_limit`` 可以临时挂起或限制
   某一级（例如滚动时把 P1 限到 2 路、暂停 P2/P3），松开立刻恢复满速。
+  多个调用方各管各的闸门时用 ``hold_lane`` / ``release_lane``（按 owner
+  记账）：滚动松闸不会误放掉视频播放期间的挂起，反之亦然。
 * **去重**：带 ``key`` 的任务在排队/运行期间重复提交会直接返回已有任务。
 
 注意：这是**协作式**调度 —— 一旦任务开始执行，Python 无法抢占正在跑的
@@ -153,6 +155,9 @@ class TaskEngine:
         ]
         self._paused: list[bool] = [False] * _LANE_COUNT
         self._limits: list[int | None] = [None] * _LANE_COUNT
+        #: 按 owner 记账的额外闸门：多个调用方（滚动 / 视频播放）互不覆盖
+        self._hold_paused: list[set[str]] = [set() for _ in range(_LANE_COUNT)]
+        self._hold_limits: list[dict[str, int]] = [{} for _ in range(_LANE_COUNT)]
         #: 始终为 P0 预留的空闲工人数：低优先级泳道最多占用 W - reserved 条
         self._reserved = 1 if self._workers_target >= 3 else 0
         self._running: list[int] = [0] * _LANE_COUNT
@@ -193,12 +198,12 @@ class TaskEngine:
                     # 从高到低找一条「没挂起、没超限、有活」的泳道
                     low_cap = max(0, self._workers_target - self._reserved)
                     for lane in range(_LANE_COUNT):
-                        if self._paused[lane]:
+                        if self._lane_paused_locked(lane):
                             continue
                         # P0 永远可以占满全部工人；低优先级必须给 P0 留出 reserved 条
                         if lane > 0 and self._running_total >= low_cap:
                             continue
-                        limit = self._limits[lane]
+                        limit = self._lane_limit_locked(lane)
                         if limit is not None and self._running[lane] >= limit:
                             continue
                         heap = self._heaps[lane]
@@ -478,6 +483,46 @@ class TaskEngine:
         with self._cond:
             self._limits[lane_i] = None if limit is None else max(1, int(limit))
             self._cond.notify_all()
+
+    def hold_lane(self, lane: int, owner: str, paused: bool = True,
+                  limit: int | None = None) -> None:
+        """按 owner 挂起 / 限流某泳道（与 ``set_lane_paused`` 叠加，互不覆盖）。
+
+        * ``paused=True`` 追加本 owner 的挂起；``False`` 撤销本 owner 的挂起。
+        * ``limit`` 为整数时限制本 owner 下的并发上限；``None`` 撤销本 owner 的限制。
+        生效值是基础闸门与所有 owner 闸门里最严格的那个；``release_lane``
+        一次清掉该 owner 的全部挂起与限制。
+        """
+        lane_i = max(0, min(_LANE_COUNT - 1, int(lane)))
+        key = str(owner)
+        with self._cond:
+            if paused:
+                self._hold_paused[lane_i].add(key)
+            else:
+                self._hold_paused[lane_i].discard(key)
+            if limit is None:
+                self._hold_limits[lane_i].pop(key, None)
+            else:
+                self._hold_limits[lane_i][key] = max(1, int(limit))
+            self._cond.notify_all()
+
+    def release_lane(self, lane: int, owner: str) -> None:
+        """撤销某 owner 对某泳道的全部挂起与并发限制。"""
+        lane_i = max(0, min(_LANE_COUNT - 1, int(lane)))
+        key = str(owner)
+        with self._cond:
+            self._hold_paused[lane_i].discard(key)
+            self._hold_limits[lane_i].pop(key, None)
+            self._cond.notify_all()
+
+    def _lane_paused_locked(self, lane: int) -> bool:
+        return bool(self._paused[lane] or self._hold_paused[lane])
+
+    def _lane_limit_locked(self, lane: int) -> int | None:
+        values = [v for v in [self._limits[lane],
+                              *self._hold_limits[lane].values()]
+                  if v is not None]
+        return min(values) if values else None
 
     def set_reserved_slots(self, count: int) -> None:
         """为 P0 预留的空闲工人数（低优先级泳道最多占用 W - count 条）。"""
