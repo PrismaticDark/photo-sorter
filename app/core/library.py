@@ -24,7 +24,7 @@ MODULES = {
     "file": ["date", "dimensions", "bytes", "folder", "type", "hdr", "pair", "live", "duration"],
     "crop": ["aspect", "crop", "rotation", "angle"]
 }
-DEFAULTS = dict(gpu=True, theme=0, language=1, square=False, advance=False, rounds=True, keep=True,
+DEFAULTS = dict(setupComplete=False, gpu=True, theme=0, language=1, square=False, advance=False, rounds=True, keep=True,
                 flat=False, merge=True, raw=False, fold=True, hdr=False, hdrConfigured=False, enlarge=False,
                 seconds=3, wheel=0, double=0, info=True, strip=True, hints=True,
                 sidebar=False, size=202, modules=list(MODULES), hidden=[], scheme=0,
@@ -74,6 +74,9 @@ class LibraryStore(QObject):
                 data = {}
         except (ValueError, OSError):
             data = {}
+        # Existing Studio libraries predate the tour. Persist False on a new
+        # profile too, since startup itself can write the library before setup.
+        existing_profile = isinstance(data.get("options"), dict)
         for field in ("records", "options", "tabs", "tags", "presets"):
             if not isinstance(data.get(field), dict):
                 data[field] = {}
@@ -85,6 +88,7 @@ class LibraryStore(QObject):
             if not isinstance(record.get("edits", {}), dict):
                 record.pop("edits", None)
         self.options = deepcopy(DEFAULTS)
+        self.options["setupComplete"] = existing_profile
         for key, value in data["options"].items():
             if key not in DEFAULTS or type(value) is type(DEFAULTS[key]):
                 self.options[key] = value

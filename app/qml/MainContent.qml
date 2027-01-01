@@ -32,6 +32,12 @@ Item {
     property string viewerFolder: ""
     property string pendingOpenFile: ""
 
+    Shortcut {
+        sequence: "F11"
+        enabled: !settingsBridge.capturing && (!root._viewerOn || viewerView.shortcuts)
+        onActivated: viewerView.toggleFull()
+    }
+
     readonly property bool acceptsDrop: screen !== "review" && !settingsDialog.visible
                                         && !workspaceView.activeDialog && processBridge !== null && !processBridge.processing
     function openDroppedPath(raw) {

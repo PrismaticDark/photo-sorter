@@ -205,7 +205,15 @@ Item {
         opacity: .35 + .65 * prefs.pageIn
         transform: Translate { y: prefs.direction * 12 * (1 - prefs.pageIn) }
     }
+    Btn {
+        objectName: "replaySetup"
+        anchors.right: saveHint.left; anchors.rightMargin: 16; y: 22
+        icon: "play"; label: ui.t("重新运行引导", "Run setup again")
+        tone: ui.blue
+        onHit: ui.run("setup")
+    }
     Txt {
+        id: saveHint
         anchors.right: parent.right; anchors.rightMargin: 76; height: 76; color: ui.muted
         font.pixelSize: 12; text: ui.t("更改自动保存", "Changes save automatically")
     }

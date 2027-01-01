@@ -1,4 +1,5 @@
 import QtQuick
+import glass
 
 // Attach only to the glyphs. Every fragment uses the same sampling rectangle.
 ShaderEffect {
@@ -9,10 +10,7 @@ ShaderEffect {
     property real role: 0
     property vector4d region: {
         if (!backdrop || !subject || !backdrop.width || !backdrop.height) return Qt.vector4d(0,0,0,0)
-        // Subscribe to layout, animations and ListView scrolling along the path.
-        for (let node = subject; node && node !== host; node = node.parent)
-            void (node.x, node.y, node.scale, node.width, node.height)
-        const r = subject.mapToItem(backdrop, 0, 0, subject.width, subject.height)
+        const r = Tokens.liquidRect(subject, backdrop, host)
         return Qt.vector4d(r.x/backdrop.width, r.y/backdrop.height,
                            r.width/backdrop.width, r.height/backdrop.height)
     }

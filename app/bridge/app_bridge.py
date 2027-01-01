@@ -23,6 +23,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
+from PySide6.QtGui import QWindow
 
 from app.bridge.canvas_model import CanvasModel
 from app.bridge.media_model import MediaModel
@@ -977,6 +978,18 @@ class AppBridge(QObject):
             return [str(name) for name in QFontDatabase.families()]
         except Exception:
             return []
+
+    @Slot(QObject)
+    def showStartupWindow(self, window: QWindow) -> None:
+        """先创建隐藏的普通窗口，确保首次退出全屏时有可还原的尺寸。"""
+        geometry = self.windowGeometry()
+        if geometry["width"] and geometry["height"]:
+            window.setGeometry(geometry["x"], geometry["y"],
+                               geometry["width"], geometry["height"])
+        # Creating the native window in fullscreen state can leave its normal
+        # geometry at 1x1. create() records it without showing a windowed frame.
+        window.create()
+        window.showFullScreen()
 
     @Slot(int, int, int, int)
     def setWindowGeometry(self, x: int, y: int, w: int, h: int) -> None:  # noqa: N802

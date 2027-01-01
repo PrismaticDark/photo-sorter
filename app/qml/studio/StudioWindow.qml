@@ -10,7 +10,6 @@ ApplicationWindow {
     readonly property int pageMargin: 20
     title: (nav.name ? nav.name+"  ·  " : "") + t("图片筛选器","Photo Sorter")
     HdrWindow {}
-    visible: true
     width: 1440; height: 900
     minimumWidth: 1000; minimumHeight: 640
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
@@ -20,7 +19,7 @@ ApplicationWindow {
     readonly property var v: Studio.view
     readonly property var nav: Studio.nav
     readonly property bool viewing: v.mode!=="grid"
-    readonly property bool settingsVisible: modal === "settings" ||
+    readonly property bool settingsVisible: modal === "setup" || modal === "settings" ||
         (!modal && overlayLoader.item !== null && overlayLoader.item.kind === "settings")
     readonly property bool dark: (viewing && !settingsVisible) || (o.theme===0 ? o.systemDark : o.theme===2)
     readonly property color ink: dark ? "#f2f4f8" : "#182235"
@@ -40,6 +39,13 @@ ApplicationWindow {
     readonly property color danger: dark ? "#ff8b88" : "#c33740"
     readonly property var cur: { st.revision; return Studio.photo(viewing ? v.mid : st.focus) }
     property string modal: ""
+    property bool dependencyNoticePending: true
+    function showDependencyNotice() {
+        if (!dependencyNoticePending || modal) return
+        dependencyNoticePending = false
+        if (o.deps && o.deps.length)
+            ui.toast(t("缺少可选组件：","Missing optional components: ")+o.deps.map(d=>d.name+"（"+(d.impact||d.desc)+"）→ "+d.install).join("；"),9000)
+    }
     property string dialogKind: ""
     property var pendingDialog: null
     property int page: 0
@@ -84,7 +90,8 @@ ApplicationWindow {
         promptDialog.danger=!!d.danger
         promptDialog.visible=true
     }
-    function maximize(){ if(visibility===Window.Maximized)showNormal();else showMaximized() }
+    readonly property bool canRestore: visibility === Window.Maximized || visibility === Window.FullScreen
+    function maximize(){ if(canRestore)showNormal();else showMaximized() }
     readonly property var settingsPages: ["general","library","viewer","info","shortcuts","filters","editor","storage","about","performance"]
     function showGradedPhoto() {
         if (room.item && v.mode==="single") room.item.openDetail()
@@ -108,6 +115,13 @@ ApplicationWindow {
         else{Studio.leave();Studio.filter(field,value)}
     }
     function run(k){
+        if (k === "full") {
+            if (visibility === Window.FullScreen) visibility = previousView
+            else { previousView = visibility; showFullScreen() }
+            return
+        }
+        if (modal === "setup") return
+        if (k === "setup") { playing = false; pop("setup"); return }
         if(promptDialog.visible){ if(k==="back")promptDialog.cancel(); return }
         if(exitCheck.visible){ if(k==="back")exitCheck.cancel(); return }
         if(modal==="edit" && (k==="back"||k==="palette") && overlayLoader.item){
@@ -198,7 +212,6 @@ ApplicationWindow {
             else toggle("strip")
             break
         case "af":if(!viewing)Studio.show(0);if(viewing)showAF=!showAF;break
-        case "full":if(visibility===Window.FullScreen)visibility=previousView;else{previousView=visibility;showFullScreen()}break
         case "copy":Studio.copyEdits();break
         case "rotate":Studio.rotate();break
         case "raw":Studio.findRaw();break
@@ -213,8 +226,11 @@ ApplicationWindow {
     }
     onModalChanged: {
         Studio.overlay(modal)
+        if (!modal) showDependencyNotice()
         if (modal !== "edit") draft = null
-        if (!modal || modal === "review") {
+        if (modal === "setup") {
+            overlayLoader.active = false
+        } else if (!modal || modal === "review") {
             if (overlayLoader.item) overlayLoader.item.dismiss()
         } else {
             // Freeze the old panel's identity through its exit. A new command always
@@ -259,6 +275,14 @@ ApplicationWindow {
         Connections {
             target: overlayLoader.item
             function onDismissed() { overlayLoader.active = false }
+        }
+        Loader {
+            anchors.fill: parent
+            active: ui.modal === "setup"
+            source: "SetupGuide.qml"
+            focus: active
+            onLoaded: item.forceActiveFocus()
+            onStatusChanged: if (status === Loader.Error) ui.leaveOverlay()
         }
         Rectangle {
             Reveal { id: noticeIn; shown: fade.running; enter: 285 }
@@ -336,9 +360,7 @@ ApplicationWindow {
         Tokens.lightTone=Qt.binding(() => settingsBridge.lightTone)
         Tokens.darkTone=Qt.binding(() => settingsBridge.darkTone)
         Tokens.appearanceMode=Qt.binding(() => ui.dark ? "dark" : "light")
-        let g=App.windowGeometry()
-        if(g && g.width>0){x=g.x;y=g.y;width=g.width;height=g.height}
-        if(o.deps && o.deps.length)
-            ui.toast(t("缺少可选组件：","Missing optional components: ")+o.deps.map(d=>d.name+"（"+(d.impact||d.desc)+"）→ "+d.install).join("；"),9000)
+        App.showStartupWindow(ui)
+        Qt.callLater(showDependencyNotice)
     }
 }

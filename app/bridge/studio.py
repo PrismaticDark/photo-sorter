@@ -37,6 +37,7 @@ class Studio(QObject):
     optionsChanged = Signal()
     foldersChanged = Signal()
     command = Signal(str)
+    setupSample = Signal(str)
     notice = Signal(str)
     dialog = Signal(str, str, str, str, str, bool)
     captureChanged = Signal()
@@ -309,6 +310,18 @@ class Studio(QObject):
             key = key.replace("Num+", "")
         if key.endswith("+Return"):
             key = key[:-6]+"Enter"
+        if not self.capture and key == self.keys["full"]:
+            if not e.isAutoRepeat():
+                self.command.emit("full")
+            return True
+        if self.modal == "setup":
+            # Only the sample can receive flag and star shortcuts in the guide.
+            for action, binding in self.keys.items():
+                if key == binding and (action in ("pick", "reject", "clear") or action.startswith("star")):
+                    if not e.isAutoRepeat():
+                        self.setupSample.emit(action)
+                    return True
+            return False
         if self.capture:
             if key == "Esc":
                 self.bind("")
@@ -399,9 +412,46 @@ class Studio(QObject):
 
     @Slot()
     def restore(self):
+        if not self.opt["setupComplete"]:
+            self.command.emit("setup")
+            return
         target = self.db.active or ("" if self.opt.get("closedAllTabs") else self.app.config.last_root)
         if target and os.path.isdir(target):
             self.open(target)
+
+    @Slot(result="QVariantMap")
+    def setupHardware(self):
+        memory = 0
+        try:
+            import psutil
+            memory = round(psutil.virtual_memory().total / (1024 ** 3))
+        except (ImportError, OSError, RuntimeError):
+            pass
+        return dict(cpu=os.cpu_count() or 0, memory=memory,
+                    workers=get_engine().worker_count)
+
+    @Slot(str, result=str)
+    def setupFolder(self, current):
+        # Scanning is deferred until the user has chosen flat/tree and pairing.
+        return QFileDialog.getExistingDirectory(None, "选择工作区 / Choose workspace",
+                                                self._dialog_dir("", current or self.root))
+
+    @Slot(str, result=str)
+    def setupDrop(self, url):
+        path = QUrl(url).toLocalFile()
+        return os.path.normpath(path) if path and os.path.isdir(path) else ""
+
+    @Slot(str, result=bool)
+    def finishSetup(self, folder):
+        if folder and not os.path.isdir(folder):
+            return False
+        if not self.opt["setupComplete"]:
+            self.option("setupComplete", True)
+        if folder and (not self.root or _key(folder) != _key(self.root)):
+            self.open(folder)
+        elif not self.root:
+            self.restore()
+        return True
 
     @Slot(bool)
     def choose(self, file):

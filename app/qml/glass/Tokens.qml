@@ -20,6 +20,20 @@ QtObject {
             if ("liquidTexture" in node) return node
         return null
     }
+    // mapToItem does not create binding dependencies. Track the Scale and
+    // Translate objects too, including rows sliding inside a glass control.
+    function liquidRect(subject, target, ancestor) {
+        for (const start of [subject, target]) {
+            for (let node = start; node && node !== ancestor; node = node.parent) {
+                void (node.x, node.y, node.width, node.height, node.scale, node.rotation)
+                for (const tr of node.transform) {
+                    if ("xScale" in tr) void (tr.xScale, tr.yScale, tr.origin)
+                    if ("x" in tr) void (tr.x, tr.y)
+                }
+            }
+        }
+        return subject.mapToItem(target, 0, 0, subject.width, subject.height)
+    }
 
     // =====================================================================
     // 主题（8 套，克制配色）

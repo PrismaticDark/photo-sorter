@@ -9,6 +9,8 @@
 
 本地照片筛选器默认打开新版图库。Windows 下双击 **main.pyw** 无控制台启动，也可以用 **启动.bat** 自检依赖后启动。启动失败时查看 `%USERPROFILE%\.photo_viewer\startup.log`。打开后把文件夹拖进窗口，或按 `Ctrl+Shift+O` 打开目录。安装依赖可运行 `python -m pip install -r requirements.txt`。
 
+软件每次启动自动进入全屏，包括首次引导。按 `F11` 切换全屏与窗口模式，新版图库也可以点击右上角的还原按钮。退出全屏后会恢复普通窗口的尺寸和位置。
+
 ## 设计参考与项目声明
 
 本项目的部分 GUI 界面设计灵感来源于

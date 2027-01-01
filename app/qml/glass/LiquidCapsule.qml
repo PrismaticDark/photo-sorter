@@ -44,9 +44,7 @@ Item {
         sourceItem: root.visible && root.useShader ? root.backdrop : null
         sourceRect: {
             if (!sourceItem) return Qt.rect(0, 0, 1, 1)
-            // mapToItem 本身不订阅位置变化，显式跟踪两端的几何。
-            return (root.x, root.y, root.scale, sourceItem.x, sourceItem.y, sourceItem.width, sourceItem.height,
-                    root.mapToItem(sourceItem, 0, 0, root.width, root.height))
+            return Tokens.liquidRect(root, sourceItem, sourceItem.parent === root.parent ? root.parent : null)
         }
         smooth: true
     }

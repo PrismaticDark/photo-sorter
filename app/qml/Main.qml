@@ -19,7 +19,6 @@ ApplicationWindow {
     height: 900
     minimumWidth: 1000
     minimumHeight: 640
-    visible: true
     color: Tokens.bg
 
     // ---------------------------------------------------------------- 主界面
@@ -103,15 +102,7 @@ ApplicationWindow {
         Tokens.themeName = App.theme;
         Tokens.systemDark = App.systemDark;
         Tokens.qualityScale = App.qualityScale;
-        var g = App.windowGeometry();
-        if (g && g.width > 0 && g.height > 0) {
-            // 坐标合法性由 App.windowGeometry() 按屏幕交集校正过；
-            // 这里不能再要求 x/y >= 0 —— 主屏位于副屏右侧时，左上角合法为负。
-            window.x = g.x;
-            window.y = g.y;
-            window.width = g.width;
-            window.height = g.height;
-        }
+        App.showStartupWindow(window);
     }
 
     // 正在处理文件时允许强制关闭（确认后不再重复拦截）
@@ -120,7 +111,8 @@ ApplicationWindow {
     onClosing: function (close) {
         if (!App)
             return;
-        App.setWindowGeometry(window.x, window.y, window.width, window.height);
+        if (window.visibility === Window.Windowed)
+            App.setWindowGeometry(window.x, window.y, window.width, window.height);
         App.saveConfig();
         // 复制 / 校验 / 删除中：先确认，避免删到一半退出留下 .part
         if (!forceClose && processBridge && processBridge.processing) {

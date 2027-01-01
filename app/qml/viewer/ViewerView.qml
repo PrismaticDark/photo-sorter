@@ -38,7 +38,7 @@ Item {
     property bool timelineOpen: false
     property real cx: 0.5
     property real cy: 0.5
-    property bool fullscreen: false
+    readonly property bool fullscreen: !!root.Window.window && root.Window.window.visibility === Window.FullScreen
     property bool maximized: false
     property bool idle: false
     property int revision: 0
@@ -74,12 +74,10 @@ Item {
         var window = root.Window.window;
         if (!window) return;
         if (fullscreen) {
-            fullscreen = false;
             if (maximized) window.showMaximized();
             else window.showNormal();
         } else {
             maximized = window.visibility === Window.Maximized;
-            fullscreen = true;
             window.showFullScreen();
             wake();
         }
@@ -113,7 +111,6 @@ Item {
     }
     HoverHandler { enabled: root.fullscreen; onPointChanged: root.wake() }
     Timer { id: hideTimer; interval: 2400; onTriggered: root.idle = true }
-    Shortcut { sequence: "F11"; enabled: root.shortcuts; onActivated: root.toggleFull() }
 
     // -------------------------------------------------------------- 视口同步
     function syncViewport() {
@@ -126,9 +123,10 @@ Item {
     onWidthChanged: viewportTimer.restart()
     onHeightChanged: viewportTimer.restart()
     onVisibleChanged: {
-        if (visible) syncViewport();
-        else {
-            if (fullscreen) toggleFull();
+        if (visible) {
+            syncViewport();
+            wake();
+        } else {
             pinIndex = -1;
         }
     }

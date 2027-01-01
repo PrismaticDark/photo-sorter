@@ -38,8 +38,93 @@ assert roots, "QML 加载失败"
 window = roots[0]
 studio.attach(window)
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QWindow
 from PySide6.QtCore import Qt,QPoint
+
+def check_setup(folder, hit, key):
+    from unittest.mock import patch
+    from app.core.library import LibraryStore
+    from PySide6.QtWidgets import QFileDialog
+
+    def saved_options(path):
+        db = LibraryStore(path)
+        db.close()
+        return db.options
+
+    legacy = home / "old-library.json"
+    legacy.write_text('{"options":{"language":2}}')
+    assert saved_options(legacy)["setupComplete"]
+    studio.restore()
+    QTest.qWait(530)
+    assert studio.modal == "setup"
+    assert window.visibility() == QWindow.FullScreen
+    key(Qt.Key_F11)
+    assert window.visibility() == QWindow.Windowed and studio.modal == "setup"
+    assert window.width() >= window.minimumWidth() and window.height() >= window.minimumHeight()
+    window.resize(1000,640)
+    QTest.qWait(100)
+    assert not saved_options(studio.db.path)["setupComplete"]
+    guide = window.findChild(QObject, "setupGuide")
+    sample = window.findChild(QObject, "setupPhoto")
+    hit("sampleStar1")
+    assert sample.property("stars") == 2
+    key(Qt.Key_F)
+    assert sample.property("flag") == "pick" and not studio.db.records
+    key(Qt.Key_K, Qt.ControlModifier)
+    assert studio.modal == "setup"
+    hit("setupNext")
+    assert guide.property("step") == 1
+    assert not studio.finishSetup(str(folder/"missing"))
+    assert studio.setupDrop(QUrl.fromLocalFile(str(folder)).toString()) == str(folder)
+    with patch.object(QFileDialog, "getExistingDirectory", side_effect=[str(folder), ""]):
+        hit("setupFolder")
+        hit("setupFolder")
+    assert guide.property("folder") == str(folder) and not studio.root
+    hit("setupNext")
+    hit("setupColor6")
+    assert runtime.settings_bridge.theme == "darkMidnight"
+    hit("setupClaritySlider")
+    assert abs(runtime.config.glass_clarity - 50) <= 1
+    assert window.findChild(QObject, "sampleGlass").property("clarity") == runtime.config.glass_clarity / 100
+    hit("setupBack")
+    assert guide.property("folder") == str(folder)
+    key(Qt.Key_Right)
+    hit("setupNext")
+    hit("setup_advance")
+    assert studio.opt["advance"]
+    hit("setup_advance")
+    hit("setupMoreGroups")
+    hit("setup_animation_1")
+    assert runtime.config.classification["animation"] == "fast"
+    hit("setup_animation_0")
+    hit("setupNext")
+    hit("setup_scheme_1")
+    key(Qt.Key_P)
+    assert sample.property("flag") == ""
+    hit("setup_scheme_0")
+    hit("setupNext")
+    hit("setup_quality_1")
+    assert not runtime.config.viewer_original_nav and runtime.config.quality_mode == "auto"
+    hit("setup_quality_0")
+    hit("setupNext")
+    hit("setupNext")
+    assert guide.property("step") == 7
+    hit("setupNext")
+    assert not studio.modal and studio.root == str(folder)
+    key(Qt.Key_F11)
+    assert window.visibility() == QWindow.FullScreen
+    window.maximize()
+    QTest.qWait(100)
+    assert window.visibility() == QWindow.Windowed and window.width() == 1000
+    QTest.qWait(500)
+    assert saved_options(studio.db.path)["setupComplete"]
+    window.run("settings")
+    QTest.qWait(550)
+    hit("replaySetup")
+    assert studio.modal == "setup"
+    hit("setupSkip")
+    assert not studio.modal and studio.root == str(folder)
+    print("PASS first run, sample shortcuts, setup, workspace, saved profile and replay")
 
 def check():
     folder = home / "图库"
@@ -49,14 +134,6 @@ def check():
         pic.fill(0xff224488 + 10*i)
         assert pic.save(str(folder / f"IMG_{i:02}.jpg"))
     s = studio
-    window.resize(1000,640)
-    s.open(str(folder))
-    for _ in range(100):
-        QTest.qWait(50)
-        if len(s.grid)==18 and not s.media.loading: break
-    QTest.qWait(250)
-    grid = window.findChild(QObject, "photoGrid")
-    assert grid and len(s.grid)==18
     def click(i, mod=Qt.NoModifier, button=Qt.LeftButton, double=False):
         w,h = grid.property("cellWidth"), grid.property("cellHeight")
         pt = grid.mapToScene(QPoint(int(w*(i+.5)),int(h/2))).toPoint()
@@ -84,6 +161,11 @@ def check():
         point = item.mapToScene(QPoint(int(item.width()/2),int(item.height()/2))).toPoint()
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(100)
+    check_setup(folder, hit, key)
+    assert wait_for(lambda: len(s.grid)==18 and not s.media.loading, 5000)
+    QTest.qWait(250)
+    grid = window.findChild(QObject, "photoGrid")
+    assert grid
     a,b,c,d = s.grid[:4]
     click(0)
     assert s.selection()==[a] and s.view["mode"]=="grid"
@@ -296,7 +378,10 @@ def check():
     s.undo(False)
     bridge.setClassification("scope","ask")
     s.rate("reject",0)
-    QTest.qWait(100)
+    # The scope overlay clips its buttons while it grows into place.
+    shell = visible_items("overlayShell")[0]
+    card = visible_items("overlayCard")[0]
+    assert wait_for(lambda: shell.width()==card.width() and shell.height()==card.height())
     hit("markCurrent")
     s.process.refresh()
     assert s.process.plan["deleteCount"]==1

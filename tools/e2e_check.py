@@ -54,7 +54,7 @@ from PySide6.QtCore import (  # noqa: E402
     qInstallMessageHandler,
 )
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QWindow  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 _ERRORS: list[str] = []
@@ -194,6 +194,10 @@ def main() -> int:
     app_bridge.attachWindow(window)
     settings_bridge.attachWindow(window)
     pump(400)
+    check("启动自动全屏", window.visibility() == QWindow.FullScreen)
+    QTest.keyClick(window, Qt.Key_F11)
+    pump(100)
+    check("欢迎页按 F11 恢复普通窗口", window.visibility() == QWindow.Windowed)
 
     main_content = find_child(window, "MainContent")
     check("找到 MainContent 实例", main_content is not None)
