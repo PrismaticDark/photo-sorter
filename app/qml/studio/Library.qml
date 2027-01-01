@@ -381,9 +381,6 @@ Item {
             id:dock;objectName:"batchPill"
             reveal: arrival.value
             backdrop:viewport
-            captionPitch:grid.cellHeight
-            captionOffset:grid.contentY-grid.originY+y-viewport.y
-            captionHeight:38
             anchors.horizontalCenter:parent.horizontalCenter
             y:parent.height-height-16;width:viewport.width-2*lib.tileInset
             visible:lib.ready && (grid.count>0||ui.st.hiddenSelected>0)

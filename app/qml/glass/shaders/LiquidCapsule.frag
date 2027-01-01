@@ -29,8 +29,9 @@ void main() {
     float d = length(q) - r;
     vec2 n = q / max(length(q), 0.001);
     float mask = 1.0 - smoothstep(-0.65, 0.65, d);
-    float h = length(q - vec2(0.0, 3.0 - press)) - r;
-    float shadow = exp(-0.023 * pow(max(h, 0.0), 2.0)) * mix(0.065, 0.20, dark);
+    float h = length(q - vec2(0.0, 2.0 - press)) - r;
+    // 宽而淡的柔光：浅色与深色主题都保留一层轻微的浮起阴影。
+    float shadow = exp(-0.010 * pow(max(h, 0.0), 2.0)) * mix(0.030, 0.10, dark);
     if (mask <= 0.0) {
         fragColor = vec4(0.0, 0.0, 0.0, shadow * qt_Opacity);
         return;

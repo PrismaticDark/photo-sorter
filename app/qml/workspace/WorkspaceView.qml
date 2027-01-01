@@ -2931,11 +2931,6 @@ Item {
 
     component WorkspaceCapsule: LiquidCapsule {
         backdrop: root.viewMode === 0 ? grid : listArea
-        captionPitch: root.viewMode === 0 ? root.cellH : 52
-        captionHeight: root.viewMode === 0 ? root.cellH - root.cellSize : 32
-        captionOffset: y - backdrop.y + (root.viewMode === 0
-            ? grid.contentY - grid.originY
-            : listView.contentY - listView.originY - listView.y + 10)
     }
 
     WorkspaceCapsule {
