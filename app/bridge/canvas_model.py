@@ -153,6 +153,9 @@ class CanvasModel(QAbstractListModel):
         self._child_limit: dict[str, int] = {}
         self._ids: dict[str, int] = {}
         self._id_to_node: dict[int, DirNode] = {}
+        # 全树路径索引：subfolders()/_node_for_path() 用于任意深度的导航
+        # （文件夹栏、侧栏目录树），不能只依赖已展开节点才有的 _ids。
+        self._tree_index: dict[str, DirNode] = {}
         self._next_id = 1
         self._height_cache: dict[str, float] = {}
 
@@ -332,6 +335,7 @@ class CanvasModel(QAbstractListModel):
         self._child_limit.clear()
         self._ids.clear()
         self._id_to_node.clear()
+        self._tree_index.clear()
         self._scan_progress = 0
         self._scan_current_path = ""
         self.scanProgressChanged.emit(0)
@@ -426,6 +430,10 @@ class CanvasModel(QAbstractListModel):
 
     def _node_for_path(self, path: str):
         key = _norm(str(path or ""))
+        node = self._tree_index.get(key)
+        if node is not None:
+            return node
+        # 索引尚未建立（如扫描刚完成、_reset 早于建索引的极短窗口）时回退到可见节点。
         nid = self._ids.get(key)
         if nid is None:
             return None
@@ -488,6 +496,7 @@ class CanvasModel(QAbstractListModel):
         self._child_limit.clear()
         self._ids.clear()
         self._id_to_node.clear()
+        self._tree_index.clear()
         self._scan_progress = 0
         self._scan_current_path = ""
         self._set_busy(False)
@@ -523,12 +532,24 @@ class CanvasModel(QAbstractListModel):
         self.scanProgressChanged.emit(self._scan_progress)
         self.scanCurrentPathChanged.emit(self._scan_current_path)
 
+    def _index_tree(self, tree: DirNode | None) -> None:
+        """为整棵目录树建立 归一化路径 → 节点 的索引（迭代，避免深目录递归）。"""
+        self._tree_index.clear()
+        if tree is None:
+            return
+        stack = [tree]
+        while stack:
+            node = stack.pop()
+            self._tree_index[_norm(node.path)] = node
+            stack.extend(node.children)
+
     @Slot(object, int)
     def _on_finished(self, tree: object, generation: int = 0) -> None:
         # 过期扫描（用户已切到别的目录）直接丢弃，避免旧树覆盖新树
         if int(generation) != int(self._scan_generation):
             return
         self._tree = tree if isinstance(tree, DirNode) else None
+        self._index_tree(self._tree)
         self._set_busy(False)
         if self._tree is not None:
             key = _norm(self._tree.path)

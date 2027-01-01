@@ -4,6 +4,7 @@ import QtQuick.Controls
 
 Item {
     id:rail
+    objectName:"folderRail"
     property bool expanded:true
     height: 36 + 62 * folderMotion.value
     clip: folderMotion.value < 1
