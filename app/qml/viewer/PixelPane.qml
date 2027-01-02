@@ -16,6 +16,8 @@ Rectangle {
     property string caption: ""
     property bool interactive: true
     property bool studioMode: false
+    property real fitW: 0.94
+    property real fitH: 0.90
     property real uiScale:1
     property bool gpu:false
     property bool peaking:false
@@ -43,7 +45,7 @@ Rectangle {
     readonly property real ih: (rotated?origW:origH)*(bounds[3]-bounds[1])
     readonly property real dpr: (Screen.devicePixelRatio || 1)*uiScale
     readonly property real fitted: iw && ih ? Math.min(enlarge ? Infinity : 1/dpr,
-        width * (studioMode?1:0.94) / iw, height * (studioMode?1:0.90) / ih) : 1
+        width * fitW / iw, height * fitH / ih) : 1
     readonly property real ratio: nativePixels ? 1 / dpr : fitted * zoom
     readonly property real dw: iw * ratio
     readonly property real dh: ih * ratio

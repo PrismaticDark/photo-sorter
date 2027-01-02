@@ -39,6 +39,7 @@ ApplicationWindow {
     readonly property color danger: dark ? "#ff8b88" : "#c33740"
     readonly property var cur: { st.revision; return Studio.photo(viewing ? v.mid : st.focus) }
     property string modal: ""
+    property string afterOverlay: ""
     property bool dependencyNoticePending: true
     function showDependencyNotice() {
         if (!dependencyNoticePending || modal) return
@@ -115,6 +116,7 @@ ApplicationWindow {
         else{Studio.leave();Studio.filter(field,value)}
     }
     function run(k){
+        afterOverlay = ""
         if (k === "full") {
             if (visibility === Window.FullScreen) visibility = previousView
             else { previousView = visibility; showFullScreen() }
@@ -160,6 +162,12 @@ ApplicationWindow {
             toast(t("请先打开照片或文件夹","Open a photo or folder first"));return
         }
         if(App.mediaModel.loading && !["folder","file","tab","settings","full"].includes(k))return
+        // 菜单退场动画期间不能直接进入原生文件对话框：旧面板会在
+        // 嵌套事件循环里被销毁，导致 Qt fatal。等 Overlay 真正销毁后再执行。
+        if(["raw","folder","file"].includes(k) && overlayLoader.active && overlayLoader.item){
+            afterOverlay=k
+            return
+        }
         if(k.startsWith("star")){Studio.rate("stars",Number(k.slice(4)));return}
         switch(k){
         case "folder":Studio.choose(false);break
@@ -274,7 +282,14 @@ ApplicationWindow {
         }
         Connections {
             target: overlayLoader.item
-            function onDismissed() { overlayLoader.active = false }
+            function onDismissed() {
+                overlayLoader.active = false
+                const next = ui.afterOverlay
+                if (next) {
+                    ui.afterOverlay = ""
+                    Qt.callLater(function() { ui.run(next) })
+                }
+            }
         }
         Loader {
             anchors.fill: parent

@@ -28,7 +28,42 @@ Item {
     onLayoutModeChanged: if (chromeIn.ready && ui.viewing) chromeIn.replay()
     Reveal { id: chromeIn; shown: room.chrome; enter: 395 }
     Reveal { id: infoIn; shown: !room.ringMode && room.chrome && ui.o.info; enter: 340 }
-    readonly property bool ringMode: single && !detail && !editing && !videoFile && !motion && !ui.playing
+    readonly property bool ringMode: single && !detail && !editing && !motion && !ui.playing
+    readonly property real detailWidth: width - (editing ? 300 : chrome && ui.o.info ? inspector.width : 0)
+    readonly property real bodyWidth: width - (editing ? 300 : chrome && !ringMode && ui.o.info ? inspector.width : 0)
+    // 圆环 <-> 单张详情的共享进度：0 完全圆环，1 完全详情。
+    // ViewerRing 的卡片形变与 PixelPane / 视频画面的淡入共用这一条曲线。
+    property real detailMix: 0
+    property bool mixReady: false
+    readonly property bool ringLayerOn: single ? (ringMode || detailMix < 0.999) : false
+    NumberAnimation {
+        id: mixAnim
+        target: room
+        property: "detailMix"
+        duration: 320
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.22, 0.61, 0.36, 1, 1, 1]
+    }
+    function syncMix() {
+        if (!mixReady) return
+        const target = single && ringMode ? 0 : 1
+        if (!single) {
+            mixAnim.stop()
+            detailMix = target
+            return
+        }
+        if (detailMix === target) {
+            mixAnim.stop()
+            return
+        }
+        mixAnim.stop()
+        mixAnim.from = detailMix
+        mixAnim.to = target
+        mixAnim.start()
+    }
+    onRingModeChanged: {
+        if (mixReady) syncMix()
+    }
     onEditingChanged: if (editing) openDetail()
     function resetFit() {
         nativeMode = false
@@ -41,7 +76,7 @@ Item {
     }
     Timer { id: openingClick; interval: Qt.styleHints.mouseDoubleClickInterval }
     function returnToRing() {
-        if (!single || !detail || videoFile) return false
+        if (!single || !detail) return false
         resetFit()
         detail = false
         return true
@@ -59,6 +94,44 @@ Item {
     property real cy: 0.5
     property bool animationPaused: false
 
+    // 所有标记过场动画只在圆环模式播放；单张详细模式直接硬切，无任何动画。
+    // 标记不改变浏览序列，已标记图片仍留在前后顺序里并可常驻角标。
+    function fitGhostBox(aspect, W, H) {
+        let w = W * 0.94
+        let h = w / aspect
+        if (h > H * 0.90) {
+            h = H * 0.90
+            w = h * aspect
+        }
+        return [w, h]
+    }
+    function markKindFrom(info) {
+        const mark = String(info.mark || "")
+        if (mark === "delete") return "delete"
+        if (mark === "pending") return "pending"
+        if (Number(info.stars || 0) > 0) return "fav"
+        if (mark.startsWith("fav:") && mark !== "fav:studio") return "fav"
+        return ""
+    }
+    function markKindOf(mid) { return markKindFrom(Studio.photo(Number(mid)) || {}) }
+    readonly property string curMark: markKindFrom(ui.cur || {})
+    readonly property var detailBox: {
+        const w = Number(ui.cur.width || 0), h = Number(ui.cur.height || 0)
+        if (!(w > 0 && h > 0)) return [canvas.width, canvas.height]
+        const turns = Math.abs(Number((ui.cur.edits || {}).rotation || 0)) % 4
+        return fitGhostBox(turns % 2 ? h / w : w / h, Math.max(1, canvas.width), Math.max(1, canvas.height))
+    }
+    Connections {
+        target: Studio
+        function onMarkAction(kind, oldMid, nextMid) {
+            if (room.ringMode) carousel.stampMark(kind)
+        }
+        function onChanged() {
+            if (room.single && room.ringMode)
+                Qt.callLater(function() { if (room.single && room.ringMode) carousel.reconcile() })
+        }
+    }
+
     function closeMenu() { liveMenu.close() }
     function hint(key) { return ui.l(key) + (ui.o.keys[key] ? "   "+ui.o.keys[key] : "") }
     function zoom() {
@@ -68,11 +141,11 @@ Item {
     }
     function space(toggleRing) {
         if (ringMode) { openDetail(); return }
-        if (video.visible) {
+        if (videoFile || video.visible) {
             if (movie.playbackState === MediaPlayer.PlayingState) movie.pause()
             else movie.play()
         } else if (single && viewerBridge.animationSource) animationPaused = !animationPaused
-        else if (toggleRing && single && !videoFile && !ui.playing) returnToRing()
+        else if (toggleRing && single && !ui.playing) returnToRing()
         else zoom()
     }
     function zoomText() {
@@ -110,7 +183,11 @@ Item {
         if (single) resetFit()
     }
     onPaneChanged: Qt.callLater(syncSize)
-    Component.onCompleted: Qt.callLater(syncSize)
+    Component.onCompleted: {
+        mixReady = true
+        if (single) detailMix = ringMode ? 0 : 1
+        Qt.callLater(syncSize)
+    }
     Connections {
         target: Studio
         function onMotionReady(id, url) { if (room.mid === id && room.single) room.motion = url }
@@ -169,7 +246,7 @@ Item {
             anchors.rightMargin: ui.pageMargin
             y: 9; spacing: 4
             Btn {
-                visible: room.single && !room.videoFile && !ui.playing
+                visible: room.single && !ui.playing
                 label: room.ringMode ? ui.t("详情","Detail") : ui.t("圆环","Ring")
                 onHit: room.detail ? room.returnToRing() : room.openDetail()
             }
@@ -226,7 +303,8 @@ Item {
         id: canvas
         color: "#090a0c"
         y: top.y+top.height
-        width: room.width - (room.editing ? 300 : room.chrome && !room.ringMode && ui.o.info ? inspector.width : 0)
+        width: !room.single ? room.detailWidth
+             : Math.round(room.detailWidth + (room.width - room.detailWidth) * (1 - room.detailMix))
         height: room.height - y - (room.editing ? 63
                                    : shelf.height + (film.visible ? film.height : 0))
         readonly property int cols: ui.v.slots.length === 4 ? 2 : Math.max(1,ui.v.slots.length)
@@ -241,8 +319,13 @@ Item {
             }
             bridge: viewerBridge
             pixelDensityLimit: ui.o.enlarge ? 0 : Screen.devicePixelRatio * ui.factor
+            controlled: true
+            internalVideo: false
+            markResolver: function(mid) { return room.markKindOf(mid) }
+            mode: room.ringMode ? "ring" : "detail"
+            detailMix: room.detailMix
             active: room.ringMode
-            visible: active
+            visible: room.ringLayerOn
             enabled: false
         }
         MouseArea {
@@ -264,7 +347,10 @@ Item {
             model: ui.v.slots.length
             Item {
                 id: slot
-                visible: !room.ringMode
+                visible: !room.ringMode || room.detailMix > 0.001
+                enabled: !room.ringMode
+                opacity: room.single
+                    ? Math.max(0, Math.min(1, (room.detailMix - 0.62) / 0.38)) : 1
                 required property int index
                 property alias viewer: paneItem
                 readonly property int media: Number(ui.v.slots[index] || 0)
@@ -287,6 +373,8 @@ Item {
                     token: "studio"+slot.index
                     photo: slot.dataMap
                     studioMode: true
+                    fitW: room.single ? 0.94 : 1.0
+                    fitH: room.single ? 0.90 : 1.0
                     uiScale: ui.factor
                     edits: slot.selected && ui.draft ? ui.draft : (slot.dataMap.edits || {})
                     gpu: ui.gpu
@@ -423,10 +511,34 @@ Item {
 
         VideoOutput {
             id: video
-            anchors.fill: parent
-            visible: !!movie.source.toString() && movie.error === MediaPlayer.NoError
+            readonly property real aspect: {
+                const w = Number(ui.cur.width || 0)
+                const h = Number(ui.cur.height || 0)
+                return w > 0 && h > 0 ? w / h : 1.7777778
+            }
+            readonly property var box: room.fitGhostBox(aspect,
+                Math.max(1, parent ? parent.width : room.width),
+                Math.max(1, parent ? parent.height : room.height))
+            x: Math.round((parent ? parent.width : room.width) / 2 - width / 2)
+            y: Math.round((parent ? parent.height : room.height) / 2 - height / 2)
+            width: box[0]
+            height: box[1]
+            fillMode: VideoOutput.PreserveAspectFit
+            property real reveal: 0
+            readonly property bool ready: movie.mediaStatus === MediaPlayer.LoadedMedia
+                || movie.mediaStatus === MediaPlayer.BufferedMedia
+                || movie.mediaStatus === MediaPlayer.BufferingMedia
+                || movie.playbackState === MediaPlayer.PlayingState
+                || movie.playbackState === MediaPlayer.PausedState
+            visible: ready && !!movie.source.toString() && movie.error === MediaPlayer.NoError
+                     && room.single && room.detailMix > 0.55
+            opacity: Math.max(0, Math.min(1, (room.detailMix - 0.62) / 0.38)) * reveal
+            Behavior on reveal { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             // 视频画面真正显示时才让引擎压住后台泳道（对比模式 / 切走后恢复）
-            onVisibleChanged: viewerBridge.setVideoDisplayed(visible)
+            onVisibleChanged: {
+                viewerBridge.setVideoDisplayed(visible)
+                video.reveal = visible ? 1 : 0
+            }
             Component.onDestruction: viewerBridge.setVideoDisplayed(false)
         }
         HdrBadge {
@@ -440,12 +552,40 @@ Item {
             id: movie
             videoOutput: video
             audioOutput: AudioOutput { id: sound }
-            source: room.single ? (room.motion || viewerBridge.videoSource) : ""
+            source: {
+                if (!room.single) return ""
+                if (room.motion !== "") return room.motion
+                if (room.detailMix <= 0.55) return ""
+                return viewerBridge.videoSource || ""
+            }
             autoPlay: true
             onErrorOccurred: (error,reason) => { ui.toast(reason); room.motion = "" }
             onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia && room.motion) room.motion = ""
         }
+        // 详细模式常驻角标：显示当前图片自己的标记状态（无动画）
         Rectangle {
+            id: detailMarkBadge
+            z: 7
+            visible: room.single && !room.ringMode && room.detailMix > 0.55
+                     && room.curMark !== "" && !room.editing
+            width: 34; height: 34; radius: 17
+            x: Math.round((canvas.width + room.detailBox[0]) / 2 - width - 10)
+            y: Math.round((canvas.height - room.detailBox[1]) / 2 + 10)
+            color: "#d9101218"
+            border.width: 1
+            border.color: "#44ffffff"
+            Text {
+                anchors.centerIn: parent
+                text: room.curMark === "fav" ? "★"
+                      : room.curMark === "delete" ? "✕" : "…"
+                color: room.curMark === "fav" ? "#ffd15c"
+                       : room.curMark === "delete" ? "#ff8a80" : "#f2c14e"
+                font.pixelSize: 17
+                font.bold: true
+            }
+        }
+        Rectangle {
+            z: 8
             visible: video.visible && room.chrome
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12
@@ -540,9 +680,9 @@ Item {
         visible: room.chrome
         anchors.bottom: parent.bottom
         objectName: "detailActions"
-        x: Math.round((canvas.width-width)/2)
+        x: Math.round((room.bodyWidth-width)/2)
         anchors.bottomMargin: room.ringMode ? 12 : 8
-        width: Math.min(canvas.width-24, room.ringMode ? 918 : 1120)
+        width: Math.min(room.bodyWidth-24, room.ringMode ? 918 : 1120)
         readonly property int padding: 16
         readonly property bool twoRows: rating.implicitWidth + tools.implicitWidth + 2*padding + 12 > width
         height: twoRows ? 92 : 54

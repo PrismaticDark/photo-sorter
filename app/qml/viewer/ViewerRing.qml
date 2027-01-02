@@ -26,6 +26,10 @@ Item {
 
     property var bridge: null
     property bool active: false
+    // controlled=true 时由外部（Studio Darkroom）统一驱动 mode / detailMix /
+    // 可见性，圆环自身不强制视频切详细、也不接管视频播放。
+    property bool controlled: false
+    property bool internalVideo: true
     // Zero retains the classic viewer's unrestricted fit.
     property string turns: "00000"
     onTurnsChanged: if (active) refreshGeometry.restart()
@@ -89,6 +93,10 @@ Item {
     property var slotAspect: [1.3333, 1.3333, 1.3333, 1.3333, 1.3333]
     property var slotKind: ["image", "image", "image", "image", "image"]
     property var slotAnim: ["", "", "", "", ""]
+    property var slotDur: [0, 0, 0, 0, 0]
+    // Studio 传入的标记查询函数（返回 fav / delete / pending 或空），用于常驻角标
+    property var markResolver: null
+    property var slotMark: ["", "", "", "", ""]
     // 预计算几何（只剩纯数值绑定，不在每帧调函数）
     property var slotW: [1, 1, 1, 1, 1]
     property var slotH: [1, 1, 1, 1, 1]
@@ -128,6 +136,34 @@ Item {
     property real reverseFrom: 1
     // 连续标记时借用不可见的 -2 槽，让上一次动作的尾帧在原位淡出。
     property var trail: null
+    // Studio 标记盖章：翻页时在旧卡上直接盖章（★ / ✕ / …），卡片留在原序列
+    property int stampIndex: -1
+    property string stampKind: ""
+    property real stampProgress: 0
+    function stampMark(kind) {
+        if (!active || mode !== "ring") return
+        if (kind !== "fav" && kind !== "delete" && kind !== "pending") return
+        stampAnim.stop()
+        stampIndex = currentIndex
+        stampKind = String(kind)
+        stampProgress = 0
+        stampAnim.restart()
+    }
+    function finishStamp() {
+        stampIndex = -1
+        stampKind = ""
+        stampProgress = 0
+    }
+    NumberAnimation {
+        id: stampAnim
+        target: ring
+        property: "stampProgress"
+        from: 0
+        to: 1
+        duration: 300
+        easing.type: Easing.OutCubic
+        onFinished: ring.finishStamp()
+    }
 
     function smooth(t) {
         t = Math.min(1, Math.max(0, t));
@@ -139,7 +175,7 @@ Item {
     readonly property real shift: restoring ? -refill : 1 - refill
 
     function startMarkSlide(index, state, reverse) {
-        if (!state || instantBrowse || comparing || isVideo || !active)
+        if (!state || instantBrowse || comparing || !active)
             return;
         // 单张详情模式：翻页与标记前进都直接硬切，不播任何过渡动画。
         if (mode !== "ring")
@@ -397,6 +433,8 @@ Item {
 
     // -------------------------------------------------------------- 模式切换
     function setMode(next, animated) {
+        if (ring.controlled)
+            return;
         var m = (next === "detail") ? "detail" : "ring";
         if (navAnim.running) {
             navAnim.stop();
@@ -509,6 +547,8 @@ Item {
         var aspArr = [1.3333, 1.3333, 1.3333, 1.3333, 1.3333];
         var kindArr = ["image", "image", "image", "image", "image"];
         var animArr = ["", "", "", "", ""];
+        var durArr = [0, 0, 0, 0, 0];
+        var markArr = ["", "", "", "", ""];
         if (count > 0 && cur >= 0) {
             // 目标窗口（按逻辑位置 -2..+2）：跳过已滑出的索引
             var desired = [];
@@ -581,6 +621,9 @@ Item {
                 aspArr[k] = (w > 0 && h > 0) ? (w / h) : 1.3333334;
                 kindArr[k] = String(meta.kind || "image");
                 animArr[k] = String(meta.animationSource || "");
+                durArr[k] = Number(meta.duration || 0);
+                if (ring.markResolver)
+                    markArr[k] = String(ring.markResolver(Number(meta.mediaId)) || "");
             }
         }
         ring.slotIndex = idxArr;
@@ -589,6 +632,8 @@ Item {
         ring.slotAspect = aspArr;
         ring.slotKind = kindArr;
         ring.slotAnim = animArr;
+        ring.slotDur = durArr;
+        ring.slotMark = markArr;
         ring._recomputeGeom(originalWidths);
         ring._syncCards();
     }
@@ -652,11 +697,7 @@ Item {
         ring._rapidNav = ring._lastNavMs > 0 && elapsed < 160;
         ring._lastNavMs = nowMs;
 
-        // currentUpdated 晚于 currentChanged；相邻视频须用预取槽判断。
-        var dest = slotIndex.indexOf(idx);
-        var video = isVideo || (dest >= 0 && slotKind[dest] === "video");
-        var markContinue = markSlideActive && idx === (restoring ? markOutIndex : markInIndex)
-                && !video;
+        var markContinue = markSlideActive && idx === (restoring ? markOutIndex : markInIndex);
         if (markSlideActive && !markContinue)
             clearMarkSlide();
         var target = ring._logicalPosFor(idx);
@@ -677,7 +718,7 @@ Item {
         // 单张详情（detail）模式硬切：直接落到目标位置，不启动任何过渡动画；
         // 圆环（ring）模式保留连续滚动动画。
         var instant = !_initialized || prev < 0 || !active || comparing || instantBrowse
-                      || video || actualPixels || zoomScale !== 1
+                      || actualPixels || zoomScale !== 1
                       || mode === "detail"
                       || Math.abs(target - _lastTargetPos) > 1 || jump < 0.001;
         targetPos = target;
@@ -699,17 +740,7 @@ Item {
         // 双图对比更换右图时保留同步视口
         if (!ring.comparing) ring.resetZoom();
         ring.reconcile();
-        // 视频统一进详细预览（自动播放）；图片保持当前模式（默认圆环）。
-        // 直接读刚 reconcile 出的 slotKind，不再多一次跨语言 ringItem 调用。
-        var kindNow = "";
-        for (var kk = 0; kk < ring.slotCount; ++kk) {
-            if (Number(ring.slotIndex[kk]) === idx) {
-                kindNow = String(ring.slotKind[kk] || "");
-                break;
-            }
-        }
-        if (kindNow === "video" && ring.mode !== "detail")
-            ring.setMode("detail", false);
+        // 视频与图片一致：圆环模式只看封面/时长，由用户进入详细模式后再播放。
     }
 
     function _syncFromBridge() {
@@ -889,6 +920,8 @@ Item {
             readonly property string kind: String(ring.slotKind[index])
             readonly property real aspect: Number(ring.slotAspect[index])
             readonly property string animSource: String(ring.slotAnim[index])
+            readonly property real durationMs: Number(ring.slotDur[index] || 0) * 1000
+            readonly property string markKind: String(ring.slotMark[index] || "")
             readonly property bool valid: cardIndex >= 0
             readonly property bool isCenter: valid && cardIndex === ring.currentIndex
             // 仅同一媒体升级分辨率时保留旧纹理，换槽时不能短暂显示另一张照片。
@@ -977,7 +1010,7 @@ Item {
                 source: card.valid ? card.url : ""
                 visible: card.hasPreview && !(card.centerActive && card.animSource !== ""
                            && ring.detailMix > 0.5)
-                         && !(card.centerActive && ring.isVideo && ring.detailMix > 0.5)
+                         && !(card.centerActive && ring.internalVideo && ring.isVideo && ring.detailMix > 0.5)
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 // 换图 / 缩略图升级高清期间继续显示旧纹理，避免异步加载时闪空白
@@ -1011,6 +1044,93 @@ Item {
                 color: "black"
                 opacity: card.shade
             }
+
+            // 视频角标：圆环模式即可看到时长，播放仍须进入详细模式
+            Rectangle {
+                visible: card.valid && card.kind === "video"
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: 10
+                anchors.bottomMargin: 10
+                width: badgeRow.implicitWidth + 16
+                height: 26
+                radius: 13
+                color: "#b3101218"
+                border.width: 1
+                border.color: "#33ffffff"
+                Row {
+                    id: badgeRow
+                    anchors.centerIn: parent
+                    spacing: 5
+                    Text {
+                        text: "▶"
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "#f2f5fa"
+                        font.pixelSize: 10
+                    }
+                    Text {
+                        text: card.durationMs > 0 ? ring.formatMs(card.durationMs) : ""
+                        visible: text !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "#f2f5fa"
+                        font.family: Tokens.fontMono
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+                }
+            }
+
+            // 已标记图片常驻角标（★ 收藏 / ✕ 删除 / … 待定）
+            Rectangle {
+                visible: card.valid && card.markKind !== ""
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: 8
+                anchors.topMargin: 8
+                width: 26; height: 26; radius: 13
+                color: "#cc0f1117"
+                border.width: 1
+                border.color: "#44ffffff"
+                Text {
+                    anchors.centerIn: parent
+                    text: card.markKind === "fav" ? "★"
+                          : card.markKind === "delete" ? "✕" : "…"
+                    color: card.markKind === "fav" ? "#ffd15c"
+                           : card.markKind === "delete" ? "#ff8a80" : "#f2c14e"
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+            }
+
+            // 标记盖章：随卡片翻页移动并在结束时淡出
+            Rectangle {
+                anchors.fill: parent
+                visible: ring.stampIndex === card.cardIndex && ring.stampKind !== ""
+                color: "black"
+                opacity: visible && ring.stampKind === "delete"
+                         ? 0.4 * Math.min(1, ring.stampProgress / 0.35) : 0
+            }
+            Item {
+                anchors.centerIn: parent
+                visible: ring.stampIndex === card.cardIndex && ring.stampKind !== ""
+                readonly property real q: ring.stampProgress
+                opacity: q < 0.72 ? 1 : Math.max(0, 1 - (q - 0.72) / 0.28)
+                scale: {
+                    const grow = 0.62 + 0.38 * Math.min(1, q / 0.4)
+                    const bounce = ring.stampKind === "fav"
+                        ? 0.14 * Math.sin(Math.min(1, q / 0.75) * Math.PI) : 0
+                    return grow + bounce
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: ring.stampKind === "fav" ? "★"
+                          : ring.stampKind === "delete" ? "✕" : "…"
+                    color: ring.stampKind === "fav" ? "#ffd15c"
+                           : ring.stampKind === "delete" ? "#ff5a52" : "#f2c14e"
+                    font.pixelSize: Math.round(Math.max(44, Math.min(card.width, card.height) * 0.38))
+                    font.bold: true
+                }
+            }
         }
     }
 
@@ -1041,7 +1161,7 @@ Item {
         width: w
         height: h
         z: 12
-        visible: ring.isVideo && ring.active && ring.currentVideoSource !== ""
+        visible: ring.internalVideo && ring.isVideo && ring.active && ring.currentVideoSource !== ""
                  && ring.detailMix > 0.02
         opacity: Math.min(1.0, ring.detailMix * 1.25)
         // 视频画面真正显示时才让引擎压住后台泳道（退回圆环 / 切走时恢复）
@@ -1049,7 +1169,7 @@ Item {
 
         MediaPlayer {
             id: player
-            source: (ring.active && ring.isVideo && ring.currentVideoSource !== "")
+            source: (ring.internalVideo && ring.active && ring.isVideo && ring.currentVideoSource !== "")
                     ? ring.currentVideoSource : ""
             videoOutput: videoOut
             audioOutput: AudioOutput {
@@ -1080,7 +1200,7 @@ Item {
         HdrBadge {
             id: hdrBadge
             video: videoOut
-            active: ring.isVideo && ring.active && ring.currentVideoSource !== ""
+            active: ring.internalVideo && ring.isVideo && ring.active && ring.currentVideoSource !== ""
                     && ring.detailMix > 0.02
                     && String(ring.bridge ? ring.bridge.videoHdr : "") !== ""
             trigger: ring.currentIndex
@@ -1200,7 +1320,7 @@ Item {
                 start();
         }
         onTriggered: {
-            if (!ring.active || !ring.isVideo || ring.userPaused
+            if (!ring.internalVideo || !ring.active || !ring.isVideo || ring.userPaused
                     || ring.mode !== "detail" || ring.currentVideoSource === "") {
                 stop();
                 return;
@@ -1239,7 +1359,7 @@ Item {
     // 之后 visible 变 true 又没有任何逻辑重新触发 play。
     function syncPlayback() {
         ring.userPaused = false;
-        var want = ring.active && ring.isVideo && ring.currentVideoSource !== ""
+        var want = ring.internalVideo && ring.active && ring.isVideo && ring.currentVideoSource !== ""
                    && ring.mode === "detail";
         if (want) {
             player.play();
@@ -1260,14 +1380,13 @@ Item {
         ring._lastNavMs = 0;
         if (ring.active) {
             ring._syncFromBridge();
-            if (ring.isVideo)
-                ring.setMode("detail", false);
-            else
+            if (!ring.controlled)
                 ring.setMode("ring", false);
         }
         syncPlayback();
     }
     onModeChanged: syncPlayback()
+    onInternalVideoChanged: syncPlayback()
     onIsVideoChanged: syncPlayback()
     onCurrentVideoSourceChanged: syncPlayback()
     Component.onDestruction: player.stop()
@@ -1368,5 +1487,20 @@ Item {
             }
             wheel.accepted = true;
         }
+    }
+
+    // 收藏上滑时的金色星标
+    Item {
+        id: markStar
+        width: 140; height: 140
+        x: (parent.width - width) / 2
+        y: (parent.height - height) / 2 - ring.height * 0.12 * ring.markProgress
+        z: 32
+        enabled: false
+        visible: ring.active && ring.markSlideActive && ring.markDir === -1 && !ring.restoring
+        opacity: visible ? Math.sin(Math.min(1, ring.markProgress * 1.1) * Math.PI) : 0
+        scale: 0.55 + 0.65 * ring.markProgress
+        Text { anchors.centerIn: parent; text: "★"; color: "#44ffd15c"; font.pixelSize: 92 }
+        Text { anchors.centerIn: parent; text: "★"; color: "#ffd15c"; font.pixelSize: 64 }
     }
 }

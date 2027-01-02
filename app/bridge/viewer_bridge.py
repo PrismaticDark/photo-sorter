@@ -1507,6 +1507,7 @@ class ViewerBridge(QObject):
             "kind": kind,
             "width": int(item.get("width", 0) or 0),
             "height": int(item.get("height", 0) or 0),
+            "duration": float(item.get("duration", 0.0) or 0.0),
             "animationSource": animation,
         }
 

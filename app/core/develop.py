@@ -210,9 +210,24 @@ def raw_matches(jpegs,source):
     """在 source 下递归查找与 jpegs（小写 stem 集合）同名的 RAW 文件。"""
     from app.core.media import RAW_EXTS
     found={}
-    for p in Path(source).rglob("*"):
-        if p.suffix.lower() in RAW_EXTS and p.stem.casefold() in jpegs and p.is_file():
-            found[p]=identity(p)
+    stack=[Path(source)]
+    while stack:
+        folder=stack.pop()
+        try:
+            entries=os.scandir(folder)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+                    elif entry.is_file(follow_symlinks=False):
+                        p=Path(entry.path)
+                        if p.suffix.lower() in RAW_EXTS and p.stem.casefold() in jpegs:
+                            found[p]=identity(p)
+                except OSError:
+                    continue
     return [[str(p),stamp] for p,stamp in found.items()]
 
 

@@ -42,6 +42,7 @@ class Studio(QObject):
     dialog = Signal(str, str, str, str, str, bool)
     captureChanged = Signal()
     focusGrid = Signal(int)
+    markAction = Signal(str, int, int)
 
     def __init__(self, runtime):
         super().__init__(runtime.app_bridge)
@@ -960,6 +961,7 @@ class Studio(QObject):
         twin = self._items.get(self.twins.get(mid), {})
         data = {k:v for k,v in it.items() if not k.startswith("_")}
         data.update(selected=mid in self._selection, stars=rec.get("stars",0),
+                    mark=it.get("_state", ""),
                     selectedInStack=sum(i in self._selection for i in self.groups.get(mid, [])),
                     pairConflict=bool(twin and self.opt["merge"] and twin.get("_state","")!=it.get("_state","")),
                     rendered=self._rendered.get(mid,""),
@@ -1180,7 +1182,9 @@ class Studio(QObject):
                     nxt = queue[pos]
         self.update(ids,change)
         if nxt and self._mode=="single":
-            self.show(nxt)
+            if not self.media.loading:
+                self._mark_transition(kind, ids[0], nxt)
+                self.show(nxt)
         elif nxt in self._positions and self._mode=="grid":
             self._focus = self.anchor = nxt
             if self._selection:
@@ -1188,6 +1192,21 @@ class Studio(QObject):
                 self._selection.add(nxt)
             self._touch()
             self.focusGrid.emit(nxt)
+
+    def _mark_transition(self, kind, old_mid, next_mid):
+        if kind == "reject":
+            state = "delete"
+        elif kind == "pick":
+            state = "pick"
+        elif kind == "pending":
+            state = "pending"
+        elif kind == "stars" or kind.startswith("category:"):
+            state = "fav"
+        else:
+            return
+        # Only drives the visual mark feedback. The photo keeps its place in
+        # the pass so stepping back still visits it with its mark intact.
+        self.markAction.emit(state, int(old_mid), int(next_mid))
 
     @Slot(str, str, str, result=str)
     def saveTag(self, tid, name, color):
